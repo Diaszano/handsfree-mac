@@ -1,6 +1,6 @@
 import Testing
 
-@testable import mcp_server_macos_use
+@testable import handsfree_mac
 
 struct InputGuardTests {
     @Test func test_overlayMessage_offersEscOnlyWhenTapActive() {

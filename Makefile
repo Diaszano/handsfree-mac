@@ -15,9 +15,9 @@ SWIFT_FLAGS ?=
 SWIFTLINT ?= mise exec -- swiftlint
 SWIFT_FORMAT_CONFIG := .swift-format
 SWIFT_PATHS := Sources Tests
-BINARIES := mcp-server-macos-use screenshot-helper
+BINARIES := handsfree-mac screenshot-helper
 
-.PHONY: build release dist test fmt fmt-check lint lint-fix verify clean hooks check-commits check-branch
+.PHONY: build release dist test fmt fmt-check lint lint-actions lint-fix verify clean hooks check-commits check-branch
 
 build:
 	$(SWIFT) build $(SWIFT_FLAGS)
@@ -25,13 +25,13 @@ build:
 release:
 	$(SWIFT) build -c release $(SWIFT_FLAGS)
 
-# Packages both binaries into build/mcp-server-macos-use-$(VERSION).tar.gz
+# Packages both binaries into build/handsfree-mac-$(VERSION).tar.gz
 dist: release
 	@test -n "$(VERSION)" || { echo "usage: make dist VERSION=x.y.z" >&2; exit 1; }
 	rm -rf build/dist && mkdir -p build/dist
 	bin="$$($(SWIFT) build -c release $(SWIFT_FLAGS) --show-bin-path)"; \
 		for b in $(BINARIES); do cp "$$bin/$$b" build/dist/; done
-	tar -C build/dist -czf build/mcp-server-macos-use-$(VERSION).tar.gz $(BINARIES)
+	tar -C build/dist -czf build/handsfree-mac-$(VERSION).tar.gz $(BINARIES)
 
 test:
 	$(SWIFT) test
@@ -45,10 +45,13 @@ fmt-check:
 lint:
 	$(SWIFTLINT) lint --strict --config .swiftlint.yml
 
+lint-actions:
+	mise exec -- actionlint
+
 lint-fix:
 	$(SWIFTLINT) lint --fix --config .swiftlint.yml
 
-verify: fmt-check lint test
+verify: fmt-check lint lint-actions test
 
 clean:
 	rm -rf build .build

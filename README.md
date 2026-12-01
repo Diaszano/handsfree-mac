@@ -1,123 +1,135 @@
-# mcp-server-macos-use
+# handsfree-mac
 
-Official website: https://macos-use.dev/
+Model Context Protocol (MCP) server in Swift that lets AI assistants control any macOS application through the native Accessibility APIs (`AXUIElement`, `CGEvent`), built on top of [`MacosUseSDK`](https://github.com/mediar-ai/MacosUseSDK).
 
-Model Context Protocol (MCP) server in Swift. It allows controlling macOS applications by leveraging the accessibility APIs, primarily through the `MacosUseSDK`.
-
-You can use it in Claude Desktop or other compatible MCP-client.
-
-The server listens for MCP commands over standard input/output (`stdio`) and exposes several tools to interact with applications.
+Use it with Claude Desktop, Claude Code, Cursor or any other MCP client. The server talks MCP over standard input/output (`stdio`).
 
 https://github.com/user-attachments/assets/cd203171-bac6-4124-9a58-59947a25be07
 
 https://github.com/user-attachments/assets/f274560a-559f-4140-b133-c0b5c500a02d
 
+> **Migrating from `mcp-server-macos-use`?** The project was renamed. The server, binary, Homebrew formula and tool names changed: tools lost the `macos-use_` prefix and are now `handsfree_*` (e.g. `handsfree_click_and_traverse`). Update your MCP client configuration accordingly.
 
-## Available Tools
+## Installation
 
-The server exposes the following tools via the `CallTool` MCP method:
-
-1.  **`macos-use_open_application_and_traverse`**
-    *   **Description:** Opens or activates a specified application and then traverses its accessibility tree.
-    *   **Parameters:**
-        *   `identifier` (String, Required): The application's name, bundle ID, or file path.
-
-2.  **`macos-use_click_and_traverse`**
-    *   **Description:** Simulates a mouse click at specific coordinates within the window of the target application (identified by PID) and then traverses its accessibility tree.
-    *   **Parameters:**
-        *   `pid` (Number, Required): The Process ID (PID) of the target application.
-        *   `x` (Number, Required): The X-coordinate for the click (relative to the window/screen, depending on SDK behavior).
-        *   `y` (Number, Required): The Y-coordinate for the click.
-
-3.  **`macos-use_type_and_traverse`**
-    *   **Description:** Simulates typing text into the target application (identified by PID) and then traverses its accessibility tree.
-    *   **Parameters:**
-        *   `pid` (Number, Required): The Process ID (PID) of the target application.
-        *   `text` (String, Required): The text to be typed.
-
-4.  **`macos-use_press_key_and_traverse`**
-    *   **Description:** Simulates pressing a specific keyboard key (e.g., 'Enter', 'Tab', 'a', 'B') with optional modifier keys held down, targeting the application specified by PID, and then traverses its accessibility tree.
-    *   **Parameters:**
-        *   `pid` (Number, Required): The Process ID (PID) of the target application.
-        *   `keyName` (String, Required): The name of the key (e.g., `Return`, `Escape`, `ArrowUp`, `Delete`, `a`, `B`). Case-sensitive for letters if no modifiers are active.
-        *   `modifierFlags` (Array<String>, Optional): An array of modifier keys to hold during the press. Valid values: `CapsLock` (or `Caps`), `Shift`, `Control` (or `Ctrl`), `Option` (or `Opt`, `Alt`), `Command` (or `Cmd`), `Function` (or `Fn`), `NumericPad` (or `Numpad`), `Help`.
-
-5.  **`macos-use_refresh_traversal`**
-    *   **Description:** Only performs the accessibility tree traversal for the specified application (identified by PID). Useful for getting the current UI state without performing an action.
-    *   **Parameters:**
-        *   `pid` (Number, Required): The Process ID (PID) of the application to traverse.
-
-**Common Optional Parameters (for `CallTool`)**
-
-These can potentially be passed in the `arguments` object for any tool call to override default `MacosUseSDK` behavior (refer to `ActionOptions` in the code):
-
-*   `traverseBefore` (Boolean, Optional): Traverse accessibility tree before the primary action.
-*   `traverseAfter` (Boolean, Optional): Traverse accessibility tree after the primary action (usually defaults to true).
-*   `showDiff` (Boolean, Optional): Include a diff between traversals (if applicable).
-*   `onlyVisibleElements` (Boolean, Optional): Limit traversal to visible elements.
-*   `showAnimation` (Boolean, Optional): Show visual feedback animation for actions.
-*   `animationDuration` (Number, Optional): Duration of the feedback animation.
-*   `delayAfterAction` (Number, Optional): Add a delay after performing the action.
-
-## Dependencies
-
-*   `MacosUseSDK` (Assumed local or external Swift package providing macOS control functionality)
-
-## Installation (Homebrew)
+### Homebrew
 
 ```bash
-brew install diaszano/tap/mcp-server-macos-use
+brew install diaszano/tap/handsfree-mac
 ```
 
-Then point your MCP client at `mcp-server-macos-use` (on `PATH`, or `$(brew --prefix)/bin/mcp-server-macos-use`).
+Then point your MCP client at `handsfree-mac` (on `PATH`, or `$(brew --prefix)/bin/handsfree-mac`).
 
-## Development
+### From source
 
-Requires Xcode and [mise](https://mise.jdx.dev), which pins the other dev tools (SwiftLint) in `mise.toml`.
+Requires macOS 13+ and Xcode.
 
 ```bash
-mise install  # install pinned dev tools
-make hooks    # enable git hooks: pre-commit (branch name, swift-format, SwiftLint), commit-msg, pre-push
-make fmt      # format Sources and Tests with swift-format
-make verify   # fmt-check + lint + test (what CI runs)
+git clone https://github.com/Diaszano/handsfree-mac.git
+cd handsfree-mac
+swift build -c release
+./.build/release/handsfree-mac   # speaks MCP over stdin/stdout
 ```
 
-- **Branches** follow [Conventional Branch](https://conventional-branch.github.io/): `feat/...`, `fix/...`, `chore/...` (see `scripts/verify-branch.sh`).
-- **Commits and PR titles** follow [Conventional Commits](https://www.conventionalcommits.org/).
-- **Releases** are automated: release-please opens a release PR from the commits on `main`; merging it tags the version, uploads universal binaries to the GitHub release and updates the formula in [Diaszano/homebrew-tap](https://github.com/Diaszano/homebrew-tap).
+### Accessibility permission
 
-## Building and Running
+The host application (Claude Desktop, Terminal, iTerm, VS Code, etc.) needs permission in **System Settings > Privacy & Security > Accessibility**.
 
-```bash
-# Example build command (adjust as needed, use 'debug' for development)
-swift build -c debug # Or 'release' for production
+## Client configuration
 
-# Running the server (it communicates via stdin/stdout)
-./.build/debug/mcp-server-macos-use
-```
-
-**Integrating with Clients (Example: Claude Desktop)**
-
-Once built, you need to tell your client application where to find the server executable. For example, to configure Claude Desktop, you might add the following to its configuration:
+Example for Claude Desktop (the same format works for Claude Code and Cursor):
 
 ```json
 {
     "mcpServers": {
-        "mcp-server-macos-use": {
-            "command": "/path/to/your/project/mcp-server-macos-use/.build/debug/mcp-server-macos-use"
+        "handsfree-mac": {
+            "command": "handsfree-mac"
         }
     }
 }
 ```
 
-*Replace `/path/to/your/project/` with the actual absolute path to your `mcp-server-macos-use` directory.*
+Or with an explicit path to a local build:
 
-## Help
+```json
+{
+    "mcpServers": {
+        "handsfree-mac": {
+            "command": "/absolute/path/to/handsfree-mac/.build/release/handsfree-mac"
+        }
+    }
+}
+```
 
-Reach out to matt@mediar.ai
-Discord: m13v_
+## Available tools
 
+Every tool returns a compact summary with the path to a text dump of the accessibility tree and a PNG screenshot of the target window. Search the dump with `grep` instead of loading it whole.
 
-## Plans
+| Tool | What it does |
+|---|---|
+| `handsfree_open_application_and_traverse` | Opens or activates an app (`identifier`: name, bundle ID or path) and traverses its accessibility tree. |
+| `handsfree_click_and_traverse` | Clicks at `x`/`y` (+ optional `width`/`height` to click the center) or finds an element by `element` text (optional `role`). Can also `doubleClick`, `rightClick`, type `text` and press `pressKey` (+ `pressKeyModifiers`) in the same call. |
+| `handsfree_type_and_traverse` | Types `text` into the focused field, optionally followed by `pressKey`. |
+| `handsfree_press_key_and_traverse` | Presses `keyName` with optional `modifierFlags` (`Shift`, `Control`, `Option`, `Command`, `Function`, ...). |
+| `handsfree_scroll_and_traverse` | Scrolls at `x`/`y` by `deltaY` (and optional `deltaX`) lines. |
+| `handsfree_set_value_and_traverse` | Writes `value` straight into the AX element under `x`/`y` (`kAXValueAttribute`), bypassing the input event tap. For fields where typing fails. |
+| `handsfree_press_ax_and_traverse` | Performs `kAXPressAction` on the element under `x`/`y`. For buttons that drop synthetic clicks (Catalyst, sandboxed apps). |
+| `handsfree_set_selected_and_traverse` | Sets `kAXSelectedAttribute` on the element under `x`/`y` (`selected`, default `true`). For table rows and sidebar entries. |
+| `handsfree_refresh_traversal` | Only traverses the tree of the app identified by `pid`, with no action. |
 
-Happy to tailor the server for your needs, feel free to open an issue or reach out
+All tools except `handsfree_open_application_and_traverse` take the target `pid`.
+
+**Common optional parameters** (accepted by every tool):
+
+- `traverseBefore`, `traverseAfter` (boolean): traverse the tree before/after the action (after defaults to true).
+- `showDiff` (boolean): return only what changed between traversals.
+- `onlyVisibleElements` (boolean): limit the traversal to visible elements.
+- `showAnimation`, `animationDuration`: visual feedback for actions.
+- `delayAfterAction` (number): delay in seconds after the action.
+
+Responses are saved under `$TMPDIR/handsfree-mac/` (mode `0700`, files older than one day are pruned at startup). Each line is one element: `[AXButton (button)] "Open" x:680 y:520 w:80 h:30 visible`.
+
+For the full, always up-to-date schemas see `llms.txt` or ask the server for its tool list.
+
+## Development
+
+Requires Xcode and [mise](https://mise.jdx.dev), which pins the other dev tools (SwiftLint, actionlint) in `mise.toml`.
+
+```bash
+mise install   # install pinned dev tools
+make hooks     # git hooks: pre-commit (branch name, swift-format, SwiftLint, actionlint), commit-msg, pre-push
+make fmt       # format Sources and Tests with swift-format
+make verify    # fmt-check + lint + lint-actions + test (what CI runs)
+```
+
+Use `python3 scripts/test_mcp.py` to exercise a freshly built server end to end.
+
+### Conventions
+
+- **Branches** follow [Conventional Branch](https://conventional-branch.github.io/): `feat/...`, `fix/...`, `chore/...` (see `scripts/verify-branch.sh`).
+- **Commits and PR titles** follow [Conventional Commits](https://www.conventionalcommits.org/). Breaking changes use `!` or a `BREAKING CHANGE:` footer.
+
+### CI
+
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request:
+
+- `pr-checks` (pull requests only): branch name, PR title and commit messages.
+- `quality`: swift-format, SwiftLint, actionlint, tests and a release build.
+
+These job ids are the check names required by the `main` ruleset; do not rename them without updating it. Dependabot (`.github/dependabot.yml`) updates GitHub Actions and Swift dependencies weekly, and the `Mise tools` workflow opens a weekly PR bumping the tools pinned in `mise.toml`.
+
+### Releases
+
+Releases are automated with [release-please](https://github.com/googleapis/release-please). Commits on `main` feed a release PR; merging it tags the version, uploads universal binaries to the GitHub release and updates the formula in [Diaszano/homebrew-tap](https://github.com/Diaszano/homebrew-tap). The workflows authenticate as a GitHub App, which needs the `RELEASE_APP_ID` repository variable and the `RELEASE_APP_PRIVATE_KEY` secret (plus `HOMEBREW_TAP_TOKEN` to publish the formula).
+
+## Credits
+
+Originally forked from [mediar-ai/mcp-server-macos-use](https://github.com/mediar-ai/mcp-server-macos-use). Automation primitives come from [`MacosUseSDK`](https://github.com/mediar-ai/MacosUseSDK).
+
+## License
+
+Business Source License 1.1. See [`LICENSE`](LICENSE).
+
+## Support
+
+Open an issue at https://github.com/Diaszano/handsfree-mac/issues.

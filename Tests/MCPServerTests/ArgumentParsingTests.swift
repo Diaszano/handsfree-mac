@@ -2,7 +2,7 @@ import CoreGraphics
 import MCP
 import Testing
 
-@testable import mcp_server_macos_use
+@testable import handsfree_mac
 
 struct ArgumentParsingTests {
     @Test func test_hitPoint_centersWhenSizeGiven() throws {

@@ -1,0 +1,36 @@
+version: 2
+updates:
+  - package-ecosystem: 'github-actions'
+    # Workflows plus the local composite actions they share
+    directories: ['/', '/.github/actions/*']
+    schedule:
+      interval: 'weekly'
+      day: 'monday'
+      time: '09:00'
+      timezone: 'America/Sao_Paulo'
+    # Skip releases younger than a few days to dodge compromised or broken publishes
+    cooldown:
+      default-days: 3
+    commit-message:
+      prefix: 'ci'
+      include: 'scope'
+    groups:
+      actions:
+        patterns: ['*']
+
+  - package-ecosystem: 'swift'
+    directory: '/'
+    schedule:
+      interval: 'weekly'
+      day: 'monday'
+      time: '09:00'
+      timezone: 'America/Sao_Paulo'
+    cooldown:
+      default-days: 3
+    commit-message:
+      # Dependencies ship in the binary, so "fix" makes release-please cut a version
+      prefix: 'fix'
+      include: 'scope'
+    groups:
+      swift:
+        patterns: ['*']

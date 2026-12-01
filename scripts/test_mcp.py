@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-MCP client test script for mcp-server-macos-use.
+MCP client test script for handsfree-mac.
 
 Spawns the built server, communicates over stdio using JSON-RPC,
 and exercises the tools without needing Claude Code or manual reconnect.
@@ -23,7 +23,7 @@ import re
 from typing import Any, Optional
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SERVER_BIN = os.path.join(PROJECT_ROOT, ".build", "debug", "mcp-server-macos-use")
+SERVER_BIN = os.path.join(PROJECT_ROOT, ".build", "debug", "handsfree-mac")
 
 
 # ---------------------------------------------------------------------------
@@ -270,12 +270,12 @@ def test_tools_list(client: MCPClient) -> bool:
     section("Test: tools/list")
     tools = client.list_tools()
     expected = {
-        "macos-use_open_application_and_traverse",
-        "macos-use_click_and_traverse",
-        "macos-use_type_and_traverse",
-        "macos-use_press_key_and_traverse",
-        "macos-use_scroll_and_traverse",
-        "macos-use_refresh_traversal",
+        "handsfree_open_application_and_traverse",
+        "handsfree_click_and_traverse",
+        "handsfree_type_and_traverse",
+        "handsfree_press_key_and_traverse",
+        "handsfree_scroll_and_traverse",
+        "handsfree_refresh_traversal",
     }
     found = {t["name"] for t in tools}
     missing = expected - found
@@ -291,7 +291,7 @@ def test_tools_list(client: MCPClient) -> bool:
 
 def test_open_app(client: MCPClient, app: str = "TextEdit") -> Optional[int]:
     section(f"Test: open {app}")
-    result = client.call_tool("macos-use_open_application_and_traverse", {"identifier": app})
+    result = client.call_tool("handsfree_open_application_and_traverse", {"identifier": app})
 
     if result.status == "error":
         fail(f"Error: {result.error}")
@@ -316,7 +316,7 @@ def test_click(client: MCPClient, pid: int, search: Optional[str] = None) -> boo
     section(f"Test: click {'matching ' + repr(search) if search else 'first interactable'}")
 
     # Get current state
-    result = client.call_tool("macos-use_refresh_traversal", {"pid": pid})
+    result = client.call_tool("handsfree_refresh_traversal", {"pid": pid})
     data = result.load_full_json()
     elements = data.get("traversal", {}).get("elements", [])
 
@@ -354,7 +354,7 @@ def test_click(client: MCPClient, pid: int, search: Optional[str] = None) -> boo
     text = (candidate.get("text") or "")[:60]
     info(f"Clicking: {candidate.get('role')} | {text!r} | ({x},{y}) {w}x{h}")
 
-    result = client.call_tool("macos-use_click_and_traverse", {
+    result = client.call_tool("handsfree_click_and_traverse", {
         "pid": pid, "x": x, "y": y, "width": w, "height": h,
     })
 
@@ -368,7 +368,7 @@ def test_click(client: MCPClient, pid: int, search: Optional[str] = None) -> boo
 
 def test_refresh(client: MCPClient, pid: int) -> bool:
     section("Test: refresh_traversal")
-    result = client.call_tool("macos-use_refresh_traversal", {"pid": pid})
+    result = client.call_tool("handsfree_refresh_traversal", {"pid": pid})
 
     if result.status != "success":
         fail(f"Refresh failed: {result.error}")
@@ -384,7 +384,7 @@ def test_refresh(client: MCPClient, pid: int) -> bool:
 
 def test_type(client: MCPClient, pid: int) -> bool:
     section("Test: type_and_traverse")
-    result = client.call_tool("macos-use_type_and_traverse", {
+    result = client.call_tool("handsfree_type_and_traverse", {
         "pid": pid, "text": "hello test",
     })
     if result.status == "success":
@@ -398,7 +398,7 @@ def test_type(client: MCPClient, pid: int) -> bool:
 def test_press_key(client: MCPClient, pid: int) -> bool:
     section("Test: press_key_and_traverse")
     # Press Escape — safe, doesn't destructively change state
-    result = client.call_tool("macos-use_press_key_and_traverse", {
+    result = client.call_tool("handsfree_press_key_and_traverse", {
         "pid": pid, "keyName": "Escape",
     })
     if result.status == "success":
@@ -414,7 +414,7 @@ def test_element_cap(client: MCPClient) -> bool:
     section("Test: element cap (5000 limit)")
 
     # Open Finder which typically has lots of elements
-    result = client.call_tool("macos-use_open_application_and_traverse", {
+    result = client.call_tool("handsfree_open_application_and_traverse", {
         "identifier": "com.apple.finder",
     })
 
@@ -457,7 +457,7 @@ def test_visible_elements(client: MCPClient, pid: int) -> bool:
     passed = True
 
     # 1. Full traversal case (refresh) — should have visible_elements from traversal
-    result = client.call_tool("macos-use_refresh_traversal", {"pid": pid})
+    result = client.call_tool("handsfree_refresh_traversal", {"pid": pid})
     raw = result.raw
 
     # Check file_size line
@@ -503,7 +503,7 @@ def test_visible_elements(client: MCPClient, pid: int) -> bool:
             break
 
     if candidate:
-        click_result = client.call_tool("macos-use_click_and_traverse", {
+        click_result = client.call_tool("handsfree_click_and_traverse", {
             "pid": pid, "x": candidate["x"], "y": candidate["y"],
             "width": candidate.get("width", 0), "height": candidate.get("height", 0),
         })
@@ -533,7 +533,7 @@ def test_visible_elements(client: MCPClient, pid: int) -> bool:
 def test_scroll(client: MCPClient, pid: int) -> bool:
     section("Test: scroll_and_traverse")
     # Get an element position to scroll at
-    result = client.call_tool("macos-use_refresh_traversal", {"pid": pid})
+    result = client.call_tool("handsfree_refresh_traversal", {"pid": pid})
     data = result.load_full_json()
     elements = data.get("traversal", {}).get("elements", [])
 
@@ -549,7 +549,7 @@ def test_scroll(client: MCPClient, pid: int) -> bool:
         return False
 
     x, y = target["x"], target["y"]
-    result = client.call_tool("macos-use_scroll_and_traverse", {
+    result = client.call_tool("handsfree_scroll_and_traverse", {
         "pid": pid, "x": x, "y": y, "deltaY": 3,
     })
     if result.status == "success":

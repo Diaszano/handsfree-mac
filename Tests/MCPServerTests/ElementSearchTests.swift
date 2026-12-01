@@ -1,6 +1,6 @@
 import Testing
 
-@testable import mcp_server_macos_use
+@testable import handsfree_mac
 
 struct ElementSearchTests {
     private func el(_ role: String, _ text: String, visible: Bool = true) -> EnrichedElementData {

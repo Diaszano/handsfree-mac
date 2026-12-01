@@ -2,7 +2,7 @@ import Foundation
 import MacosUseSDK
 import Testing
 
-@testable import mcp_server_macos_use
+@testable import handsfree_mac
 
 // Fixtures decode literal JSON, so a failure should crash the test.
 // swiftlint:disable force_try

@@ -1,9 +1,9 @@
 {
-  "name": "mcp-server-macos-use",
+  "name": "handsfree-mac",
   "version": "0.1.20",
   "description": "MCP server that lets AI agents control any macOS application through accessibility APIs",
   "bin": {
-    "mcp-server-macos-use": "bin/mcp-server-macos-use"
+    "handsfree-mac": "bin/handsfree-mac"
   },
   "files": [
     "bin/",
@@ -30,11 +30,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/mediar-ai/mcp-server-macos-use.git"
+    "url": "git+https://github.com/Diaszano/handsfree-mac.git"
   },
-  "homepage": "https://macos-use.dev",
+  "homepage": "https://github.com/Diaszano/handsfree-mac",
   "bugs": {
-    "url": "https://github.com/mediar-ai/mcp-server-macos-use/issues"
+    "url": "https://github.com/Diaszano/handsfree-mac/issues"
   },
   "os": [
     "darwin"

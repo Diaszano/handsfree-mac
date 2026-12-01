@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import mcp_server_macos_use
+@testable import handsfree_mac
 
 struct OutputDirectoryTests {
     private func makeTempDir() throws -> String {
@@ -28,7 +28,7 @@ struct OutputDirectoryTests {
     @Test func test_prepareOutputDirectory_setsOwnerOnlyPermissions() throws {
         let parent = try makeTempDir()
         defer { try? FileManager.default.removeItem(atPath: parent) }
-        let dir = (parent as NSString).appendingPathComponent("macos-use")
+        let dir = (parent as NSString).appendingPathComponent("handsfree-mac")
         try prepareOutputDirectory(dir)
         let perms = try FileManager.default.attributesOfItem(atPath: dir)[.posixPermissions] as? Int
         #expect(perms == 0o700)
@@ -46,7 +46,7 @@ struct OutputDirectoryTests {
     @Test func test_prepareOutputDirectory_rejectsRegularFile() throws {
         let parent = try makeTempDir()
         defer { try? FileManager.default.removeItem(atPath: parent) }
-        let path = (parent as NSString).appendingPathComponent("macos-use")
+        let path = (parent as NSString).appendingPathComponent("handsfree-mac")
         FileManager.default.createFile(atPath: path, contents: Data())
         #expect(throws: (any Error).self) { try prepareOutputDirectory(path) }
     }
@@ -56,7 +56,7 @@ struct OutputDirectoryTests {
         defer { try? FileManager.default.removeItem(atPath: parent) }
         let target = (parent as NSString).appendingPathComponent("elsewhere")
         try FileManager.default.createDirectory(atPath: target, withIntermediateDirectories: false)
-        let path = (parent as NSString).appendingPathComponent("macos-use")
+        let path = (parent as NSString).appendingPathComponent("handsfree-mac")
         try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: target)
         #expect(throws: (any Error).self) { try prepareOutputDirectory(path) }
     }

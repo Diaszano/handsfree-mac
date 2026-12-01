@@ -840,7 +840,7 @@ func buildCompactSummary(
     // Tool-specific summary line
     let summaryLine: String
     switch toolName {
-    case "macos-use_open_application_and_traverse":
+    case "handsfree_open_application_and_traverse":
         let identifier = params.arguments?["identifier"]?.stringValue ?? "unknown"
         if let traversal = toolResponse.traversal {
             let total = traversal.elements.count
@@ -851,7 +851,7 @@ func buildCompactSummary(
             summaryLine = "Opened \(identifier) (PID:\(toolResponse.traversalPid ?? 0))."
         }
 
-    case "macos-use_click_and_traverse":
+    case "handsfree_click_and_traverse":
         let isDoubleClick = params.arguments?["doubleClick"]?.boolValue ?? false
         let isRightClick = params.arguments?["rightClick"]?.boolValue ?? false
         let clickType = isDoubleClick ? "Double-clicked" : isRightClick ? "Right-clicked" : "Clicked"
@@ -865,26 +865,26 @@ func buildCompactSummary(
             summaryLine = "\(clickType) at (\(x),\(y)). \(diffSummary)"
         }
 
-    case "macos-use_type_and_traverse":
+    case "handsfree_type_and_traverse":
         let text = params.arguments?["text"]?.stringValue ?? ""
         let truncatedText = text.count > 40 ? String(text.prefix(40)) + "..." : text
         let diffSummary = buildDiffSummary(toolResponse.diff)
         summaryLine = "Typed '\(truncatedText)'. \(diffSummary)"
 
-    case "macos-use_press_key_and_traverse":
+    case "handsfree_press_key_and_traverse":
         let keyName = params.arguments?["keyName"]?.stringValue ?? "unknown"
         let mods = params.arguments?["modifierFlags"]?.arrayValue?.compactMap { $0.stringValue }.joined(separator: "+")
         let keyDesc = (mods != nil && !mods!.isEmpty) ? "\(mods!)+\(keyName)" : keyName
         let diffSummary = buildDiffSummary(toolResponse.diff)
         summaryLine = "Pressed \(keyDesc). \(diffSummary)"
 
-    case "macos-use_scroll_and_traverse":
+    case "handsfree_scroll_and_traverse":
         let (x, y) = optionalPoint(from: params.arguments)
         let deltaY = params.arguments?["deltaY"]?.intValue ?? 0
         let diffSummary = buildDiffSummary(toolResponse.diff)
         summaryLine = "Scrolled deltaY=\(deltaY) at (\(x),\(y)). \(diffSummary)"
 
-    case "macos-use_refresh_traversal":
+    case "handsfree_refresh_traversal":
         if let traversal = toolResponse.traversal {
             let total = traversal.elements.count
             let visible = traversal.elements.filter { $0.in_viewport == true }.count
@@ -894,19 +894,19 @@ func buildCompactSummary(
             summaryLine = "Refreshed PID \(toolResponse.traversalPid ?? 0)."
         }
 
-    case "macos-use_set_value_and_traverse":
+    case "handsfree_set_value_and_traverse":
         let (x, y) = optionalPoint(from: params.arguments)
         let value = params.arguments?["value"]?.stringValue ?? ""
         let truncatedValue = value.count > 40 ? String(value.prefix(40)) + "..." : value
         let diffSummary = buildDiffSummary(toolResponse.diff)
         summaryLine = "AX set value '\(truncatedValue)' at (\(x),\(y)). \(diffSummary)"
 
-    case "macos-use_press_ax_and_traverse":
+    case "handsfree_press_ax_and_traverse":
         let (x, y) = optionalPoint(from: params.arguments)
         let diffSummary = buildDiffSummary(toolResponse.diff)
         summaryLine = "AX pressed element at (\(x),\(y)). \(diffSummary)"
 
-    case "macos-use_set_selected_and_traverse":
+    case "handsfree_set_selected_and_traverse":
         let (x, y) = optionalPoint(from: params.arguments)
         let sel = params.arguments?["selected"]?.boolValue ?? true
         let diffSummary = buildDiffSummary(toolResponse.diff)
@@ -1145,7 +1145,7 @@ func buildFlatTextResponse(_ toolResponse: ToolResponse) -> String {
 // --- Response Output Directory ---
 
 /// Per-user temp dir (/var/folders/..., not shared /tmp) so other local users can't read screen contents.
-let responseOutputDir = (NSTemporaryDirectory() as NSString).appendingPathComponent("macos-use")
+let responseOutputDir = (NSTemporaryDirectory() as NSString).appendingPathComponent("handsfree-mac")
 
 /// Create the output dir as owner-only (0700). Refuses a file, a symlink, or a dir owned by someone else.
 func prepareOutputDirectory(_ path: String) throws {
@@ -1472,7 +1472,7 @@ func setupAndStartServer() async throws -> Server {
         "required": .array([.string("identifier")]),
     ])
     let openAppTool = Tool(
-        name: "macos-use_open_application_and_traverse",
+        name: "handsfree_open_application_and_traverse",
         description:
             "Opens/activates an application and then traverses its accessibility tree. Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
         inputSchema: openAppSchema
@@ -1549,7 +1549,7 @@ func setupAndStartServer() async throws -> Server {
         "required": .array([.string("pid")]),
     ])
     let clickTool = Tool(
-        name: "macos-use_click_and_traverse",
+        name: "handsfree_click_and_traverse",
         description:
             "Simulates a click, then optionally types text and/or presses a key — all in ONE tool call. Prefer this over separate click → type → press sequences. Example: click a message field, type a message, and press Return to send — all in one call. Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
         inputSchema: clickSchema
@@ -1579,7 +1579,7 @@ func setupAndStartServer() async throws -> Server {
         "required": .array([.string("pid"), .string("text")]),
     ])
     let typeTool = Tool(
-        name: "macos-use_type_and_traverse",
+        name: "handsfree_type_and_traverse",
         description:
             "Simulates typing text into the app specified by PID, then traverses its accessibility tree. Optionally presses a key after typing — all in one tool call. Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
         inputSchema: typeSchema
@@ -1596,7 +1596,7 @@ func setupAndStartServer() async throws -> Server {
         "required": .array([.string("pid")]),
     ])
     let refreshTool = Tool(
-        name: "macos-use_refresh_traversal",
+        name: "handsfree_refresh_traversal",
         description:
             "Traverses the accessibility tree of the application specified by PID. Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
         inputSchema: refreshSchema
@@ -1627,7 +1627,7 @@ func setupAndStartServer() async throws -> Server {
         "required": .array([.string("pid"), .string("keyName")]),
     ])
     let pressKeyTool = Tool(
-        name: "macos-use_press_key_and_traverse",
+        name: "handsfree_press_key_and_traverse",
         description:
             "Simulates pressing a specific key (like Return, Enter, Escape, Tab, Arrow Keys, regular characters) with optional modifiers, then traverses the accessibility tree. Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
         inputSchema: pressKeySchema
@@ -1662,7 +1662,7 @@ func setupAndStartServer() async throws -> Server {
         "required": .array([.string("pid"), .string("x"), .string("y"), .string("deltaY")]),
     ])
     let scrollTool = Tool(
-        name: "macos-use_scroll_and_traverse",
+        name: "handsfree_scroll_and_traverse",
         description:
             "Simulates a scroll wheel event at the given coordinates within the app specified by PID, then traverses its accessibility tree. Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
         inputSchema: scrollSchema
@@ -1702,7 +1702,7 @@ func setupAndStartServer() async throws -> Server {
         "required": .array([.string("pid"), .string("x"), .string("y"), .string("value")]),
     ])
     let setValueTool = Tool(
-        name: "macos-use_set_value_and_traverse",
+        name: "handsfree_set_value_and_traverse",
         description:
             "Writes a string into the AX element under (x,y) via kAXValueAttribute. Bypasses the input event tap entirely. Use when typing fails (Catalyst right-pane fields, sandboxed/secure-input contexts). Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
         inputSchema: setValueSchema
@@ -1738,7 +1738,7 @@ func setupAndStartServer() async throws -> Server {
         "required": .array([.string("pid"), .string("x"), .string("y")]),
     ])
     let pressAXTool = Tool(
-        name: "macos-use_press_ax_and_traverse",
+        name: "handsfree_press_ax_and_traverse",
         description:
             "Performs kAXPressAction on the AX element under (x,y). Use when a synthetic mouse click is dropped (Catalyst right-pane buttons, sandboxed apps). Often the only path that actuates buttons in those apps. Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
         inputSchema: pressAXSchema
@@ -1778,7 +1778,7 @@ func setupAndStartServer() async throws -> Server {
         "required": .array([.string("pid"), .string("x"), .string("y")]),
     ])
     let setSelectedTool = Tool(
-        name: "macos-use_set_selected_and_traverse",
+        name: "handsfree_set_selected_and_traverse",
         description:
             "Sets kAXSelectedAttribute on the AX element under (x,y). Right primitive for Catalyst table rows, sidebar list entries, outline rows, and other selection-bearing controls that expose AXSelected but no AXPress action (where regular click is dropped and press_ax errors with kAXErrorActionUnsupported). Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
         inputSchema: setSelectedSchema
@@ -2257,7 +2257,7 @@ func setupAndStartServer() async throws -> Server {
             try prepareOutputDirectory(outputDir)
 
             let timestamp = Int(Date().timeIntervalSince1970 * 1000)  // ms precision to avoid collisions
-            let safeName = params.name.replacingOccurrences(of: "macos-use_", with: "")
+            let safeName = params.name.replacingOccurrences(of: "handsfree_", with: "")
             let filename = "\(timestamp)_\(safeName).txt"
             let filepath = "\(outputDir)/\(filename)"
             try? resultTextString.write(toFile: filepath, atomically: true, encoding: .utf8)
