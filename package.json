@@ -1,6 +1,6 @@
 {
   "name": "handsfree-mac",
-  "version": "0.1.20",
+  "version": "1.0.0",
   "description": "MCP server that lets AI agents control any macOS application through accessibility APIs",
   "bin": {
     "handsfree-mac": "bin/handsfree-mac"
