@@ -1,5 +1,5 @@
 #!/bin/bash
-# Wrapper script for mcp-server-macos-use
+# Wrapper script for handsfree-mac
 # Runs the Swift binary built by `swift build -c release`
 
 # Resolve symlinks to find the real script location
@@ -11,7 +11,7 @@ while [ -L "$SOURCE" ]; do
 done
 SCRIPT_DIR="$(cd "$(dirname "$SOURCE")/.." && pwd)"
 
-BINARY="$SCRIPT_DIR/.build/release/mcp-server-macos-use"
+BINARY="$SCRIPT_DIR/.build/release/handsfree-mac"
 
 if [ ! -f "$BINARY" ]; then
   echo "Binary not found. Building..." >&2

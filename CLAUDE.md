@@ -1,4 +1,4 @@
-# Project: mcp-server-macos-use
+# Project: handsfree-mac
 
 ## Build Rules (overrides global CLAUDE.md)
 
@@ -14,7 +14,7 @@ Before committing, run `make fmt` and `make verify` (swift-format check, SwiftLi
 
 ## Testing MCP Changes
 
-**IMPORTANT: After rebuilding, do NOT call MCP tools (e.g. `mcp__macos-use__*`) directly.** Claude Code's MCP connection still points at the old server process. You must either:
+**IMPORTANT: After rebuilding, do NOT call MCP tools (e.g. `mcp__handsfree-mac__*`) directly.** Claude Code's MCP connection still points at the old server process. You must either:
 
 1. **Use the test script** (preferred) — it spawns a fresh server binary each time:
    ```
@@ -30,12 +30,12 @@ Always use `xcrun --toolchain com.apple.dt.toolchain.XcodeDefault swift` for bot
 
 ## MCP Response Files
 
-MCP tool responses are saved as flat text files to a private per-user directory, `$TMPDIR/macos-use/` (mode 0700, files older than 1 day are pruned at startup), to reduce context bloat. Always take the exact path from the `file:` line of the summary. Each tool call returns a compact summary + file path instead of the full traversal data.
+MCP tool responses are saved as flat text files to a private per-user directory, `$TMPDIR/handsfree-mac/` (mode 0700, files older than 1 day are pruned at startup), to reduce context bloat. Always take the exact path from the `file:` line of the summary. Each tool call returns a compact summary + file path instead of the full traversal data.
 
 **Reading responses:**
 - The summary includes status, PID, app name, file path, screenshot path, and a brief description of what happened
 - A PNG screenshot of the target window is saved alongside each text file (same name, `.png` extension)
-- Screenshot path appears as `screenshot: $TMPDIR/macos-use/<timestamp>_<tool>.png` in the summary
+- Screenshot path appears as `screenshot: $TMPDIR/handsfree-mac/<timestamp>_<tool>.png` in the summary
 - To find specific elements: `grep -n "AXButton" <file from summary>`
 - To get coordinates for an element: `grep "search text" <file from summary>`
 - Each line is one element: `[AXButton (button)] "Open" x:680 y:520 w:80 h:30 visible`

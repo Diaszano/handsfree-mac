@@ -1,0 +1,80 @@
+# Dependabot cannot read mise.toml, so this keeps the pinned dev tools up to date
+# through a weekly pull request.
+name: Mise tools
+
+on:
+  schedule:
+    - cron: '0 12 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mise-tools
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Bump mise tools
+    if: github.ref_name == 'main'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      BRANCH: ci/update-mise-tools
+      TITLE: 'build(deps): update mise tools'
+    steps:
+      - name: Generate release app token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          # The app token lets the pull request trigger CI; GITHUB_TOKEN pushes do not
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Setup project
+        uses: ./.github/actions/setup
+
+      - name: Bump versions
+        run: mise upgrade --bump
+
+      - name: Validate with the new versions
+        run: |
+          git diff --quiet -- mise.toml && exit 0
+          make fmt-check lint lint-actions
+
+      - name: Open or update the pull request
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+        run: |
+          set -euo pipefail
+          number=$(gh pr list --base main --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          if git diff --quiet -- mise.toml; then
+            if [ -n "$number" ]; then
+              gh pr close "$number" --comment 'The tools are already up to date on main.'
+            fi
+            exit 0
+          fi
+
+          bot="${APP_SLUG}[bot]"
+          git config user.name "$bot"
+          git config user.email "$(gh api "users/$APP_SLUG%5Bbot%5D" --jq .id)+$bot@users.noreply.github.com"
+          git add -- mise.toml
+          git commit -m "$TITLE"
+          git push --force origin "HEAD:refs/heads/$BRANCH"
+
+          body="Updates the tools pinned in \`mise.toml\`. Format and lint checks passed with these versions in this workflow."
+          if [ -n "$number" ]; then
+            gh pr edit "$number" --title "$TITLE" --body "$body"
+          else
+            gh pr create --base main --head "$BRANCH" --title "$TITLE" --body "$body"
+          fi

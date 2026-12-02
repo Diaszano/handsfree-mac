@@ -1,7 +1,7 @@
 import MacosUseSDK
 import Testing
 
-@testable import mcp_server_macos_use
+@testable import handsfree_mac
 
 struct ComposedResultTests {
     @Test func test_merge_keepsPrimaryError() {

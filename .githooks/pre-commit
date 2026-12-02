@@ -12,6 +12,12 @@ if [ -n "$BRANCH" ]; then
     sh "$TOPLEVEL/scripts/verify-branch.sh" "$BRANCH"
 fi
 
+WORKFLOWS="$(git diff --cached --name-only --diff-filter=ACMR -- '.github/workflows/*.yml' '.github/workflows/*.yaml')"
+if [ -n "$WORKFLOWS" ] && command -v mise >/dev/null 2>&1; then
+    # shellcheck disable=SC2086
+    mise exec -C "$TOPLEVEL" -- actionlint $WORKFLOWS
+fi
+
 FILES="$(git diff --cached --name-only --diff-filter=ACMR -- '*.swift')"
 [ -z "$FILES" ] && exit 0
 

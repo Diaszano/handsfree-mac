@@ -4,7 +4,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "mcp-server-macos-use",
+    name: "handsfree-mac",
     platforms: [
         .macOS(.v13)
     ],
@@ -14,7 +14,7 @@ let package = Package(
     ],
     targets: [
         .executableTarget(
-            name: "mcp-server-macos-use",
+            name: "handsfree-mac",
             dependencies: [
                 .product(name: "MCP", package: "swift-sdk"),
                 .product(name: "MacosUseSDK", package: "MacosUseSDK")
@@ -28,7 +28,7 @@ let package = Package(
         .testTarget(
             name: "MCPServerTests",
             dependencies: [
-                "mcp-server-macos-use",
+                "handsfree-mac",
                 .product(name: "MacosUseSDK", package: "MacosUseSDK")
             ],
             path: "Tests/MCPServerTests"

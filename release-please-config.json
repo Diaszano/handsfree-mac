@@ -4,7 +4,7 @@
   "packages": {
     ".": {
       "release-type": "simple",
-      "package-name": "mcp-server-macos-use",
+      "package-name": "handsfree-mac",
       "include-component-in-tag": false,
       "extra-files": [
         { "type": "json", "path": "package.json", "jsonpath": "$.version" },

@@ -4,43 +4,84 @@ on:
   push:
     branches: [main]
   pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
+# Job ids double as the check names required by the "main" ruleset (pr-checks, quality);
+# renaming them, or giving them a `name:`, blocks every pull request
 jobs:
-  verify:
-    name: Format, Lint, Test & Build
+  pr-checks:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # Untrusted PR data goes through env, never straight into the shell script
+      - name: Validate branch name
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: ./scripts/verify-branch.sh "$HEAD_REF"
+
+      - name: Validate PR title
+        uses: amannn/action-semantic-pull-request@v6
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          types: |
+            feat
+            fix
+            docs
+            style
+            refactor
+            perf
+            test
+            build
+            ci
+            chore
+            revert
+          requireScope: false
+          subjectPattern: ^(?![A-Z]).+$
+          subjectPatternError: The subject should not start with an uppercase character.
+
+      - name: Validate commit messages
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: ./scripts/verify-commits.sh "$BASE_SHA" "$HEAD_SHA"
+
+  quality:
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v7
 
-      - uses: ./.github/actions/setup-xcode
-
-      - name: Cache SwiftPM dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            .build
-            ~/Library/Caches/org.swift.swiftpm
-          key: ${{ runner.os }}-spm-${{ hashFiles('Package.resolved') }}
-          restore-keys: |
-            ${{ runner.os }}-spm-
-
-      - uses: jdx/mise-action@v2
+      - name: Setup project
+        uses: ./.github/actions/setup
 
       - name: Check formatting
         run: make fmt-check
 
-      - name: Run SwiftLint
+      - name: Lint
         run: make lint
 
-      - name: Run test suite
+      - name: Lint workflows
+        run: make lint-actions
+
+      - name: Test
         run: make test
 
       - name: Build release binaries
