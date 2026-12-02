@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.0.0](https://github.com/Diaszano/handsfree-mac/compare/v0.1.20...v1.0.0) (2026-12-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* the server, binary, formula and tool names changed (macos-use_* -> handsfree_*). MCP client configurations must be updated.
+
+### Changed
+
+* rename project to handsfree-mac ([#6](https://github.com/Diaszano/handsfree-mac/issues/6)) ([e81c30f](https://github.com/Diaszano/handsfree-mac/commit/e81c30f14d2f11e657af0008df596b64cbbea001))
+
 ## [0.1.20](https://github.com/Diaszano/mcp-server-macos-use/compare/v0.1.19...v0.1.20) (2026-11-26)
 
 
