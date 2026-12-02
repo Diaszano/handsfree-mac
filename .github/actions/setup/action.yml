@@ -19,9 +19,9 @@ runs:
         path: |
           .build
           ~/Library/Caches/org.swift.swiftpm
-        key: ${{ runner.os }}-spm-${{ hashFiles('Package.resolved') }}
+        key: ${{ runner.os }}-spm-v2-${{ hashFiles('Package.resolved') }}
         restore-keys: |
-          ${{ runner.os }}-spm-
+          ${{ runner.os }}-spm-v2-
 
     - name: Install mise tools
       uses: jdx/mise-action@v5
