@@ -792,13 +792,13 @@ func rankElementMatches(_ elements: [EnrichedElementData], search: String, role:
 /// Build a concise text summary for the MCP response instead of returning the full JSON.
 /// The full JSON is written to a file; this summary contains just the key info + file path.
 func buildCompactSummary(
-    toolName: String, params: CallTool.Parameters, toolResponse: ToolResponse, filepath: String, fileSize: Int,
-    screenshotPath: String? = nil
+    toolName: String, params: CallTool.Parameters, toolResponse: ToolResponse, filepath: String?, fileSize: Int,
+    screenshotPath: String? = nil, writeError: String? = nil
 ) -> String {
     var lines: [String] = []
 
     // Status line
-    let status = (toolResponse.primaryActionError != nil || toolResponse.traversalError != nil) ? "error" : "success"
+    let status = (toolResponse.primaryActionError != nil || toolResponse.traversalError != nil || writeError != nil) ? "error" : "success"
     lines.append("status: \(status)")
 
     // PID and app
@@ -813,6 +813,7 @@ func buildCompactSummary(
     }
 
     // File path + metadata
+    if let filepath = filepath {
     lines.append("file: \(filepath)")
     let elementCount: Int
     if let traversal = toolResponse.traversal {
@@ -825,6 +826,8 @@ func buildCompactSummary(
     }
     lines.append("file_size: \(fileSize) bytes (\(elementCount) elements)")
     lines.append("hint: grep -n 'AXButton' \(filepath)  # search by role or text")
+    }
+    if let writeError = writeError { lines.append("file_error: \(writeError)") }
     if let screenshotPath = screenshotPath {
         lines.append("screenshot: \(screenshotPath)")
     }
@@ -1465,6 +1468,7 @@ func setupAndStartServer() async throws -> Server {
     let openAppSchema: Value = .object([
         "type": .string("object"),
         "properties": .object([
+            "includeScreenshot": .object(["type": .string("boolean")]),
             "identifier": .object([
                 "type": .string("string"), "description": .string("REQUIRED. App name, path, or bundle ID."),
             ])
@@ -1481,8 +1485,9 @@ func setupAndStartServer() async throws -> Server {
     let clickSchema: Value = .object([
         "type": .string("object"),
         "properties": .object([
+            "includeScreenshot": .object(["type": .string("boolean")]),
             "pid": .object([
-                "type": .string("number"), "description": .string("REQUIRED. PID of the target application window."),
+                "type": .string("integer"), "description": .string("REQUIRED. PID of the target application window."),
             ]),
             "x": .object([
                 "type": .string("number"),
@@ -1518,6 +1523,7 @@ func setupAndStartServer() async throws -> Server {
                     "Optional. Filter element search by accessibility role. Common roles: AXButton, AXLink, AXTextField, AXTextArea, AXCheckBox, AXRadioButton, AXPopUpButton, AXComboBox, AXSlider, AXMenuItem, AXMenuButton, AXTab, AXStaticText, AXImage, AXGroup, AXCell, AXRow."
                 ),
             ]),
+            "requireUniqueMatch": .object(["type": .string("boolean")]),
             "doubleClick": .object([
                 "type": .string("boolean"),
                 "description": .string("Optional. If true, performs a double-click instead of a single click."),
@@ -1558,8 +1564,9 @@ func setupAndStartServer() async throws -> Server {
     let typeSchema: Value = .object([
         "type": .string("object"),
         "properties": .object([
+            "includeScreenshot": .object(["type": .string("boolean")]),
             "pid": .object([
-                "type": .string("number"), "description": .string("REQUIRED. PID of the target application window."),
+                "type": .string("integer"), "description": .string("REQUIRED. PID of the target application window."),
             ]),
             "text": .object(["type": .string("string"), "description": .string("REQUIRED. Text to type.")]),
             "pressKey": .object([
@@ -1588,8 +1595,9 @@ func setupAndStartServer() async throws -> Server {
     let refreshSchema: Value = .object([
         "type": .string("object"),
         "properties": .object([
+            "includeScreenshot": .object(["type": .string("boolean")]),
             "pid": .object([
-                "type": .string("number"), "description": .string("REQUIRED. PID of the application to traverse."),
+                "type": .string("integer"), "description": .string("REQUIRED. PID of the application to traverse."),
             ])
             // Add optional options here if needed later
         ]),
@@ -1606,8 +1614,9 @@ func setupAndStartServer() async throws -> Server {
     let pressKeySchema: Value = .object([
         "type": .string("object"),
         "properties": .object([
+            "includeScreenshot": .object(["type": .string("boolean")]),
             "pid": .object([
-                "type": .string("number"), "description": .string("REQUIRED. PID of the target application window."),
+                "type": .string("integer"), "description": .string("REQUIRED. PID of the target application window."),
             ]),
             "keyName": .object([
                 "type": .string("string"),
@@ -1637,8 +1646,9 @@ func setupAndStartServer() async throws -> Server {
     let scrollSchema: Value = .object([
         "type": .string("object"),
         "properties": .object([
+            "includeScreenshot": .object(["type": .string("boolean")]),
             "pid": .object([
-                "type": .string("number"), "description": .string("REQUIRED. PID of the target application window."),
+                "type": .string("integer"), "description": .string("REQUIRED. PID of the target application window."),
             ]),
             "x": .object([
                 "type": .string("number"), "description": .string("REQUIRED. X coordinate for the scroll location."),
@@ -1671,8 +1681,9 @@ func setupAndStartServer() async throws -> Server {
     let setValueSchema: Value = .object([
         "type": .string("object"),
         "properties": .object([
+            "includeScreenshot": .object(["type": .string("boolean")]),
             "pid": .object([
-                "type": .string("number"), "description": .string("REQUIRED. PID of the target application window."),
+                "type": .string("integer"), "description": .string("REQUIRED. PID of the target application window."),
             ]),
             "x": .object([
                 "type": .string("number"),
@@ -1711,8 +1722,9 @@ func setupAndStartServer() async throws -> Server {
     let pressAXSchema: Value = .object([
         "type": .string("object"),
         "properties": .object([
+            "includeScreenshot": .object(["type": .string("boolean")]),
             "pid": .object([
-                "type": .string("number"), "description": .string("REQUIRED. PID of the target application window."),
+                "type": .string("integer"), "description": .string("REQUIRED. PID of the target application window."),
             ]),
             "x": .object([
                 "type": .string("number"),
@@ -1747,8 +1759,9 @@ func setupAndStartServer() async throws -> Server {
     let setSelectedSchema: Value = .object([
         "type": .string("object"),
         "properties": .object([
+            "includeScreenshot": .object(["type": .string("boolean")]),
             "pid": .object([
-                "type": .string("number"), "description": .string("REQUIRED. PID of the target application window."),
+                "type": .string("integer"), "description": .string("REQUIRED. PID of the target application window."),
             ]),
             "x": .object([
                 "type": .string("number"),
@@ -1839,10 +1852,33 @@ func setupAndStartServer() async throws -> Server {
         // Declared outside `do` so they're accessible in `catch InputGuardCancelled`
         var savedFrontmostApp: NSRunningApplication?
         var savedCursorPos: CGPoint?
+        var guardEngaged = false
+        func restoreInput() {
+            if guardEngaged {
+                InputGuard.shared.disengage()
+                guardEngaged = false
+            }
+            if let pos = savedCursorPos,
+                let event = CGEvent(
+                    mouseEventSource: nil, mouseType: .mouseMoved,
+                    mouseCursorPosition: pos, mouseButton: .left)
+            {
+                event.post(tap: .cghidEventTap)
+            }
+            if let app = savedFrontmostApp, !app.isTerminated {
+                app.activate(options: [])
+            }
+            savedCursorPos = nil
+            savedFrontmostApp = nil
+        }
+        defer { restoreInput() }
 
         do {
             // --- Determine Action and Options from MCP Params ---
-            let primaryAction: PrimaryAction
+            var primaryAction: PrimaryAction
+            var clickPoint: CGPoint?
+            var clickDouble = false
+            var clickRight = false
             var lastClickPoint: CGPoint?  // Track click location for screenshot annotation
             // MCP tools should return the tree by default, no visual highlighting
             var options = ActionOptions(traverseAfter: true, showAnimation: false)
@@ -1884,6 +1920,8 @@ func setupAndStartServer() async throws -> Server {
             options = options.validated()
             fputs("log: handler(CallTool): constructed ActionOptions: \(options)\n", stderr)
 
+            let includeScreenshot = try getOptionalBool(from: params.arguments, key: "includeScreenshot") ?? true
+
             // Track whether this tool returns a diff (click/type/press) or full traversal (open/refresh)
             var hasDiff = false
 
@@ -1900,6 +1938,9 @@ func setupAndStartServer() async throws -> Server {
                     throw MCPError.invalidParams("Missing required 'pid' for click tool")
                 }
 
+                let requireUnique = try getOptionalBool(from: params.arguments, key: "requireUniqueMatch") ?? false
+                let isDoubleClick = try getOptionalBool(from: params.arguments, key: "doubleClick") ?? false
+                let isRightClick = try getOptionalBool(from: params.arguments, key: "rightClick") ?? false
                 let elementSearch = params.arguments?["element"]?.stringValue
                 let roleFilter = params.arguments?["role"]?.stringValue
 
@@ -1918,6 +1959,12 @@ func setupAndStartServer() async throws -> Server {
 
                     let matches = rankElementMatches(enriched.elements, search: elementSearch, role: roleFilter)
 
+                    if requireUnique && matches.count > 1 {
+                        let candidates = matches.map { match in
+                            "\(match.text ?? "") [\(match.role)] x:\(match.x!) y:\(match.y!) w:\(match.width!) h:\(match.height!) visible:\(match.in_viewport == true)"
+                        }.joined(separator: "\n")
+                        throw MCPError.invalidParams("Ambiguous element: \(matches.count) candidates:\n\(candidates)")
+                    }
                     guard let match = matches.first else {
                         let roleHint = roleFilter != nil ? " with role '\(roleFilter!)'" : ""
                         throw MCPError.invalidParams(
@@ -1935,6 +1982,7 @@ func setupAndStartServer() async throws -> Server {
                         stderr)
                 } else {
                     // --- Coordinate mode ---
+                    if requireUnique { throw MCPError.invalidParams("requireUniqueMatch requires element search") }
                     guard let x = try getOptionalDouble(from: params.arguments, key: "x"),
                         let y = try getOptionalDouble(from: params.arguments, key: "y")
                     else {
@@ -1945,20 +1993,10 @@ func setupAndStartServer() async throws -> Server {
                     fputs("log: click_and_traverse: (\(x),\(y)) → click point \(rawPoint)\n", stderr)
                 }
 
-                // Activate the target app before clicking so the click registers correctly
-                await activateApp(pid: reqPid)
-                // Auto-scroll element into view if it's outside the visible window area
-                let adjustedPoint = await scrollIntoViewIfNeeded(pid: reqPid, point: rawPoint)
-                lastClickPoint = adjustedPoint
-                let isDoubleClick = params.arguments?["doubleClick"]?.boolValue ?? false
-                let isRightClick = params.arguments?["rightClick"]?.boolValue ?? false
-                if isDoubleClick {
-                    primaryAction = .input(action: .doubleClick(point: adjustedPoint))
-                } else if isRightClick {
-                    primaryAction = .input(action: .rightClick(point: adjustedPoint))
-                } else {
-                    primaryAction = .input(action: .click(point: adjustedPoint))
-                }
+                clickPoint = rawPoint
+                clickDouble = isDoubleClick
+                clickRight = isRightClick
+                primaryAction = .input(action: .click(point: rawPoint))
                 options.pidForTraversal = reqPid
                 options.showDiff = true  // enables traverseBefore automatically
                 hasDiff = true
@@ -2008,10 +2046,12 @@ func setupAndStartServer() async throws -> Server {
                 let y = try getRequiredDouble(from: params.arguments, key: "y")
                 let deltaY = try getRequiredInt(from: params.arguments, key: "deltaY")
                 let deltaX = try getOptionalInt(from: params.arguments, key: "deltaX") ?? 0
+                guard let dy = Int32(exactly: deltaY), let dx = Int32(exactly: deltaX) else {
+                    throw MCPError.invalidParams("Scroll delta out of Int32 range")
+                }
                 let scrollPoint = CGPoint(x: x, y: y)
-                await activateApp(pid: reqPid)
                 primaryAction = .input(
-                    action: .scroll(point: scrollPoint, deltaY: Int32(deltaY), deltaX: Int32(deltaX)))
+                    action: .scroll(point: scrollPoint, deltaY: dy, deltaX: dx))
                 options.pidForTraversal = reqPid
                 options.showDiff = true
                 hasDiff = true
@@ -2022,7 +2062,6 @@ func setupAndStartServer() async throws -> Server {
                 }
                 let point = try hitPoint(from: params.arguments)
                 let value = try getRequiredString(from: params.arguments, key: "value")
-                await activateApp(pid: reqPid)
                 lastClickPoint = point
                 primaryAction = .input(action: .axSetValue(point: point, value: value, pid: reqPid))
                 options.pidForTraversal = reqPid
@@ -2034,7 +2073,6 @@ func setupAndStartServer() async throws -> Server {
                     throw MCPError.invalidParams("Missing required 'pid' for AX press tool")
                 }
                 let point = try hitPoint(from: params.arguments)
-                await activateApp(pid: reqPid)
                 lastClickPoint = point
                 primaryAction = .input(action: .axPress(point: point, pid: reqPid))
                 options.pidForTraversal = reqPid
@@ -2047,7 +2085,6 @@ func setupAndStartServer() async throws -> Server {
                 }
                 let point = try hitPoint(from: params.arguments)
                 let selected = try getOptionalBool(from: params.arguments, key: "selected") ?? true
-                await activateApp(pid: reqPid)
                 lastClickPoint = point
                 primaryAction = .input(action: .axSetSelected(point: point, selected: selected, pid: reqPid))
                 options.pidForTraversal = reqPid
@@ -2107,6 +2144,20 @@ func setupAndStartServer() async throws -> Server {
                     toolDesc = "Automating…"
                 }
                 InputGuard.shared.engage(message: "AI: \(toolDesc)")
+                guardEngaged = true
+            }
+
+            if isDisruptive, params.name != openAppTool.name, let pid = pidForOptions {
+                await activateApp(pid: pid)
+                try InputGuard.shared.throwIfCancelled()
+                if let point = clickPoint {
+                    let adjusted = await scrollIntoViewIfNeeded(pid: pid, point: point)
+                    try InputGuard.shared.throwIfCancelled()
+                    lastClickPoint = adjusted
+                    if clickDouble { primaryAction = .input(action: .doubleClick(point: adjusted)) }
+                    else if clickRight { primaryAction = .input(action: .rightClick(point: adjusted)) }
+                    else { primaryAction = .input(action: .click(point: adjusted)) }
+                }
             }
 
             // Composed mode clears hasDiff, but app-switch detection still applies to every input action
@@ -2132,9 +2183,12 @@ func setupAndStartServer() async throws -> Server {
                 var primaryOpts = options
                 primaryOpts.traverseAfter = false
                 primaryOpts.showDiff = false
-                let primaryResult = await Task { @MainActor in
+                var primaryResult = await Task { @MainActor in
                     return await performAction(action: primaryAction, optionsInput: primaryOpts)
                 }.value
+                if let error = primaryResult.primaryActionError {
+                    primaryResult.primaryActionError = "primary action: \(error)"
+                }
                 fputs("log: handler(CallTool): composed — primary action done.\n", stderr)
                 if isDisruptive { try InputGuard.shared.throwIfCancelled() }
 
@@ -2143,12 +2197,17 @@ func setupAndStartServer() async throws -> Server {
                 minOpts.pidForTraversal = options.pidForTraversal
                 var additionalResults: [ActionResult] = []
                 for additionalAction in additionalActions {
+                    if primaryResult.primaryActionError != nil || additionalResults.last?.primaryActionError != nil { break }
                     try? await Task.sleep(nanoseconds: 100_000_000)  // 100ms between actions
                     if isDisruptive { try InputGuard.shared.throwIfCancelled() }
                     additionalResults.append(
                         await Task { @MainActor in
                             return await performAction(action: .input(action: additionalAction), optionsInput: minOpts)
                         }.value)
+                    if let error = additionalResults[additionalResults.count - 1].primaryActionError {
+                        additionalResults[additionalResults.count - 1].primaryActionError =
+                            "chained step \(additionalResults.count): \(error)"
+                    }
                     fputs("log: handler(CallTool): composed — additional action done.\n", stderr)
                 }
                 if isDisruptive { try InputGuard.shared.throwIfCancelled() }
@@ -2174,6 +2233,7 @@ func setupAndStartServer() async throws -> Server {
                 try? await Task.sleep(nanoseconds: 200_000_000)  // 200ms grace period
                 let wasCancelled = InputGuard.shared.wasCancelled
                 InputGuard.shared.disengage()
+                guardEngaged = false
                 fputs("log: handler(CallTool): InputGuard wasCancelled=\(wasCancelled)\n", stderr)
                 if wasCancelled {
                     throw InputGuardCancelled()
@@ -2183,26 +2243,7 @@ func setupAndStartServer() async throws -> Server {
             // Capture before restoring focus, otherwise the restored app looks like an app switch
             let frontmostAfterAction = NSWorkspace.shared.frontmostApplication
 
-            // --- Restore cursor position ---
-            if let pos = savedCursorPos,
-                let moveEvent = CGEvent(
-                    mouseEventSource: nil, mouseType: .mouseMoved,
-                    mouseCursorPosition: pos, mouseButton: .left)
-            {
-                moveEvent.post(tap: .cghidEventTap)
-                fputs("log: handler(CallTool): restored cursor to \(pos)\n", stderr)
-            }
-
-            // --- Restore frontmost app focus ---
-            if isDisruptive, let prevApp = savedFrontmostApp, prevApp.isTerminated == false {
-                let currentFrontmost = NSWorkspace.shared.frontmostApplication
-                if currentFrontmost?.processIdentifier != prevApp.processIdentifier {
-                    prevApp.activate(options: [])
-                    fputs(
-                        "log: handler(CallTool): restored focus to '\(prevApp.localizedName ?? "")' (PID \(prevApp.processIdentifier))\n",
-                        stderr)
-                }
-            }
+            restoreInput()
 
             // --- Build simplified response and serialize to JSON ---
             var toolResponse = buildToolResponse(actionResult, hasDiff: hasDiff)
@@ -2241,7 +2282,7 @@ func setupAndStartServer() async throws -> Server {
             let resultTextString = buildFlatTextResponse(toolResponse)
 
             // --- Determine if it was an error overall ---
-            let isError =
+            var isError =
                 actionResult.primaryActionError != nil
                 || (options.traverseBefore && actionResult.traversalBeforeError != nil)
                 || (options.traverseAfter && actionResult.traversalAfterError != nil)
@@ -2254,16 +2295,22 @@ func setupAndStartServer() async throws -> Server {
 
             // --- Write flat text to file, return compact summary ---
             let outputDir = responseOutputDir
-            try prepareOutputDirectory(outputDir)
 
             let timestamp = Int(Date().timeIntervalSince1970 * 1000)  // ms precision to avoid collisions
             let safeName = params.name.replacingOccurrences(of: "handsfree_", with: "")
             let filename = "\(timestamp)_\(safeName).txt"
             let filepath = "\(outputDir)/\(filename)"
-            try? resultTextString.write(toFile: filepath, atomically: true, encoding: .utf8)
-            fputs(
-                "log: handler(CallTool): wrote full response to \(filepath) (\(resultTextString.utf8.count) bytes)\n",
-                stderr)
+            var writtenPath: String?
+            var writeError: String?
+            do {
+                try prepareOutputDirectory(outputDir)
+                try resultTextString.write(toFile: filepath, atomically: true, encoding: .utf8)
+                writtenPath = filepath
+            } catch {
+                isError = true
+                writeError = "Action result: \(actionResult.primaryActionError ?? "completed"); failed to save tree: \(error.localizedDescription)"
+            }
+
 
             // --- Capture window screenshot ---
             var screenshotPath: String?
@@ -2271,35 +2318,21 @@ func setupAndStartServer() async throws -> Server {
             let screenshotFilepath = "\(outputDir)/\(screenshotFilename)"
             // Use the effective PID (could be app-switched)
             let screenshotPid = toolResponse.appSwitchPid ?? toolResponse.traversalPid ?? options.pidForTraversal
-            if let pid = screenshotPid {
+            if includeScreenshot, let pid = screenshotPid {
                 screenshotPath = captureWindowScreenshot(
                     pid: pid, outputPath: screenshotFilepath, clickPoint: lastClickPoint,
                     traversalWindowBounds: toolResponse.windowBounds)
             }
 
             let summary = buildCompactSummary(
-                toolName: params.name, params: params, toolResponse: toolResponse, filepath: filepath,
-                fileSize: resultTextString.utf8.count, screenshotPath: screenshotPath)
+                toolName: params.name, params: params, toolResponse: toolResponse, filepath: writtenPath,
+                fileSize: resultTextString.utf8.count, screenshotPath: screenshotPath, writeError: writeError)
             fputs("log: handler(CallTool): returning compact summary (\(summary.count) chars)\n", stderr)
 
             return .init(content: [.text(text: summary, annotations: nil, _meta: nil)], isError: isError)
 
         } catch is InputGuardCancelled {
-            // User pressed Esc — clean up and return cancellation error
-            fputs("log: handler(CallTool): user cancelled tool '\(params.name)' via Esc\n", stderr)
-            InputGuard.shared.disengage()
-            // Restore cursor
-            if let pos = savedCursorPos,
-                let moveEvent = CGEvent(
-                    mouseEventSource: nil, mouseType: .mouseMoved,
-                    mouseCursorPosition: pos, mouseButton: .left)
-            {
-                moveEvent.post(tap: .cghidEventTap)
-            }
-            // Restore frontmost app
-            if let prevApp = savedFrontmostApp, !prevApp.isTerminated {
-                prevApp.activate(options: [])
-            }
+            // Cleanup is shared by all exit paths through defer.
             return .init(
                 content: [
                     .text(text: "Cancelled: user pressed Esc to abort '\(params.name)'.", annotations: nil, _meta: nil)
