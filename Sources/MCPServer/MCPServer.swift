@@ -1669,7 +1669,8 @@ func setupAndStartServer() async throws -> Server {
                         "log: click_and_traverse: searching for element '\(elementSearch)' (role: \(roleFilter ?? "any"))\n",
                         stderr)
                     let traversal: ResponseData = try await Task { @MainActor in
-                        return try traverseAccessibilityTree(pid: reqPid)
+                        return try traverseAccessibilityTree(
+                            pid: reqPid, onlyVisibleElements: options.onlyVisibleElements)
                     }.value
                     let windowBounds = getWindowBoundsFromTraversal(traversal) ?? getWindowBoundsFromAPI(pid: reqPid)
                     let allBounds = getAllWindowBoundsFromTraversal(traversal)
