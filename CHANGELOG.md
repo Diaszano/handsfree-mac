@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.1](https://github.com/Diaszano/handsfree-mac/compare/v1.0.0...v1.0.1) (2026-12-03)
+
+
+### Fixed
+
+* make action execution safer ([#9](https://github.com/Diaszano/handsfree-mac/issues/9)) ([7889a7e](https://github.com/Diaszano/handsfree-mac/commit/7889a7e91db55201c25e9c064ef2e525b4110dd3))
+
 ## [1.0.0](https://github.com/Diaszano/handsfree-mac/compare/v0.1.20...v1.0.0) (2026-12-02)
 
 
