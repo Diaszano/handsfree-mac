@@ -1461,6 +1461,19 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint {
     }
 }
 
+/// Client-neutral guidance sent to every MCP client in the initialize response.
+let serverInstructions = """
+    Each call returns a short text summary:
+    - file: full accessibility dump (.txt), one element per line: [Role] "text" x:N y:N w:W h:H visible. Diff lines start with + added, - removed, ~ modified. Search it (e.g. grep) instead of opening it whole.
+    - content: the file inline, when it is short. Then there is no need to open the file.
+    - visible_elements: on-screen elements with coordinates.
+    - screenshot: PNG of the target window. Captured on open_application, on errors, or when you pass screenshot: true. View it only when the summary is ambiguous or an action seemed to have no effect.
+
+    Chain actions to save calls: click_and_traverse takes `text` and `pressKey` (click, type and press in one call); type_and_traverse takes `pressKey`.
+
+    Clicking: pass x, y, w, h from the dump unchanged (the tool clicks the center), or use `element` to match by text. Never derive coordinates from the screenshot: its pixels are not screen coordinates.
+    """
+
 // Async helper function to set up and start the server
 func setupAndStartServer() async throws -> Server {
     fputs("log: setupAndStartServer: entering function.\n", stderr)
@@ -1809,26 +1822,7 @@ func setupAndStartServer() async throws -> Server {
     let server = Server(
         name: "SwiftMacOSServerDirect",
         version: "1.0.1",  // x-release-please-version
-        instructions: """
-            Every tool call returns a compact text summary. Key fields in the summary:
-            - file: path to the full accessibility tree (.txt). Use Grep/Read on the file to find specific elements.
-            - screenshot: path to a PNG screenshot of the target window. IMPORTANT: Use the Read tool on this .png file to visually verify the screen state — the accessibility tree alone can be misleading (wrong element matches, stale data, etc.).
-            - visible_elements: a sample of on-screen elements with coordinates.
-
-            Always check the screenshot after interactions (click, type, press) to confirm the action had the intended visual effect.
-
-            CRITICAL — Minimize tool calls by chaining actions:
-            - click_and_traverse supports `text` and `pressKey` params to click, type, AND press a key — all in ONE call.
-            - Example: to type into a Slack message box and send it, use ONE click_and_traverse call with element="Message to X", text="hello", pressKey="Return" — do NOT split into separate click, type, and press calls.
-            - type_and_traverse also supports `pressKey` to type and press in ONE call.
-            - ALWAYS prefer a single combined call over multiple sequential calls.
-
-            CRITICAL — Clicking elements:
-            - NEVER estimate coordinates visually from screenshots. Screenshot pixel positions do NOT match screen coordinates (they differ by the window origin offset).
-            - ALWAYS get coordinates from the accessibility tree (.txt file) or use the `element` parameter for text-based search.
-            - Each line in the .txt file has the format: [Role] "text" x:N y:N w:W h:H visible
-            - Pass these x, y, w, h values directly to click_and_traverse. The tool auto-centers the click at (x+w/2, y+h/2).
-            """,
+        instructions: serverInstructions,
         capabilities: .init(
             tools: .init(listChanged: true)
         )
