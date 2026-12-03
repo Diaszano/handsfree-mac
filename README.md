@@ -79,8 +79,13 @@ Every tool returns a compact summary with the path to a text dump of the accessi
 
 All tools except `handsfree_open_application_and_traverse` take the target `pid`.
 
+For element-based clicks, `requireUniqueMatch: true` rejects multiple matches, including matches outside the visible area. The error lists candidates in ranking order with their roles and coordinates. Choose one from that list and retry with coordinates, for example `{"pid": 123, "x": 100, "y": 200, "width": 80, "height": 30}`. This option cannot be used with coordinate clicks. When omitted, the existing ranking chooses the first match.
+
+If the action completed but saving the tree fails, the response has `isError: true` and a `file_error` describing the action result and write failure. It omits the unavailable file path, size and grep hint; do not repeat the action without checking its result.
+
 **Common optional parameters** (accepted by every tool):
 
+- `includeScreenshot` (boolean, default `true`): set to `false` to skip PNG capture, for example `handsfree_refresh_traversal` with `{"pid": 123, "includeScreenshot": false}`.
 - `traverseBefore`, `traverseAfter` (boolean): traverse the tree before/after the action (after defaults to true).
 - `showDiff` (boolean): return only what changed between traversals.
 - `onlyVisibleElements` (boolean): limit the traversal to visible elements.

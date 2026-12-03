@@ -209,3 +209,12 @@ Same MCP configuration format. Add the server entry to your MCP settings.
 ## Support
 
 - Issues: https://github.com/Diaszano/handsfree-mac/issues
+
+
+Optional response and targeting controls
+----------------------------------------
+All tools accept `includeScreenshot` (boolean, default true). For example, refresh without a PNG using `{"pid": 123, "includeScreenshot": false}`. The text tree and summary remain available.
+
+For `handsfree_click_and_traverse`, `requireUniqueMatch: true` rejects ambiguous element searches, including an off-screen second match. The error lists ranked candidates and coordinates; select one and retry using `{"pid": 123, "x": 100, "y": 200, "width": 80, "height": 30}`. Do not combine this option with coordinate mode. Omission preserves existing ranking.
+
+If an action completes but saving its tree fails, the tool returns `isError: true` and a `file_error` identifying both the action outcome and save failure; it omits file, file_size, and the grep hint. Check the action result before retrying.
