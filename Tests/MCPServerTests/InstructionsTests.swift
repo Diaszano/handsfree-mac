@@ -7,7 +7,7 @@ struct InstructionsTests {
         #expect(!serverInstructions.contains("Read tool"))
         #expect(!serverInstructions.contains("Grep/Read"))
         #expect(!serverInstructions.contains("Always check the screenshot"))
-        #expect(serverInstructions.contains("screenshot: true"))
+        #expect(serverInstructions.contains("includeScreenshot: true"))
         #expect(serverInstructions.contains("content:"))
     }
 }

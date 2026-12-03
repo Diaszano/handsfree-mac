@@ -1524,12 +1524,35 @@ let serverInstructions = """
     - file: full accessibility dump (.txt), one element per line: [Role] "text" x:N y:N w:W h:H visible. Diff lines start with + added, - removed, ~ modified. Search it (e.g. grep) instead of opening it whole.
     - content: the file inline, when it is short. Then there is no need to open the file.
     - visible_elements: on-screen elements with coordinates.
-    - screenshot: PNG of the target window. Captured on open_application, on errors, or when you pass screenshot: true. View it only when the summary is ambiguous or an action seemed to have no effect.
+    - screenshot: PNG of the target window. Captured on open_application, on errors, or when you pass includeScreenshot: true. View it only when the summary is ambiguous or an action seemed to have no effect.
 
     Chain actions to save calls: click_and_traverse takes `text` and `pressKey` (click, type and press in one call); type_and_traverse takes `pressKey`.
 
     Clicking: pass x, y, w, h from the dump unchanged (the tool clicks the center), or use `element` to match by text. Never derive coordinates from the screenshot: its pixels are not screen coordinates.
     """
+
+/// Properties every tool accepts, appended to each tool's own schema.
+let commonToolProperties: [String: Value] = [
+    "includeScreenshot": .object([
+        "type": .string("boolean"),
+        "description": .string(
+            "Optional. Save a PNG of the target window. Default: only on open_application and on errors."),
+    ])
+]
+
+/// `schema` plus `commonToolProperties`; a property the schema already defines wins.
+func withCommonProperties(_ schema: Value) -> Value {
+    guard var root = schema.objectValue else { return schema }
+    var properties = root["properties"]?.objectValue ?? [:]
+    for (key, value) in commonToolProperties where properties[key] == nil { properties[key] = value }
+    root["properties"] = .object(properties)
+    return .object(root)
+}
+
+/// Screenshots cost tokens to view and a subprocess to take, so they are opt-in except where they help most.
+func shouldCaptureScreenshot(toolName: String, requested: Bool?, isError: Bool) -> Bool {
+    requested ?? (isError || toolName == "handsfree_open_application_and_traverse")
+}
 
 // Async helper function to set up and start the server
 func setupAndStartServer() async throws -> Server {
@@ -1540,7 +1563,6 @@ func setupAndStartServer() async throws -> Server {
     let openAppSchema: Value = .object([
         "type": .string("object"),
         "properties": .object([
-            "includeScreenshot": .object(["type": .string("boolean")]),
             "identifier": .object([
                 "type": .string("string"), "description": .string("REQUIRED. App name, path, or bundle ID."),
             ]),
@@ -1551,13 +1573,12 @@ func setupAndStartServer() async throws -> Server {
         name: "handsfree_open_application_and_traverse",
         description:
             "Opens/activates an application and then traverses its accessibility tree. Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
-        inputSchema: openAppSchema
+        inputSchema: withCommonProperties(openAppSchema)
     )
 
     let clickSchema: Value = .object([
         "type": .string("object"),
         "properties": .object([
-            "includeScreenshot": .object(["type": .string("boolean")]),
             "pid": .object([
                 "type": .string("integer"), "description": .string("REQUIRED. PID of the target application window."),
             ]),
@@ -1630,13 +1651,12 @@ func setupAndStartServer() async throws -> Server {
         name: "handsfree_click_and_traverse",
         description:
             "Simulates a click, then optionally types text and/or presses a key — all in ONE tool call. Prefer this over separate click → type → press sequences. Example: click a message field, type a message, and press Return to send — all in one call. Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
-        inputSchema: clickSchema
+        inputSchema: withCommonProperties(clickSchema)
     )
 
     let typeSchema: Value = .object([
         "type": .string("object"),
         "properties": .object([
-            "includeScreenshot": .object(["type": .string("boolean")]),
             "pid": .object([
                 "type": .string("integer"), "description": .string("REQUIRED. PID of the target application window."),
             ]),
@@ -1661,13 +1681,12 @@ func setupAndStartServer() async throws -> Server {
         name: "handsfree_type_and_traverse",
         description:
             "Simulates typing text into the app specified by PID, then traverses its accessibility tree. Optionally presses a key after typing — all in one tool call. Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
-        inputSchema: typeSchema
+        inputSchema: withCommonProperties(typeSchema)
     )
 
     let refreshSchema: Value = .object([
         "type": .string("object"),
         "properties": .object([
-            "includeScreenshot": .object(["type": .string("boolean")]),
             "pid": .object([
                 "type": .string("integer"), "description": .string("REQUIRED. PID of the application to traverse."),
             ]),
@@ -1679,14 +1698,13 @@ func setupAndStartServer() async throws -> Server {
         name: "handsfree_refresh_traversal",
         description:
             "Traverses the accessibility tree of the application specified by PID. Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
-        inputSchema: refreshSchema
+        inputSchema: withCommonProperties(refreshSchema)
     )
 
     // *** NEW: Schema and Tool for Press Key ***
     let pressKeySchema: Value = .object([
         "type": .string("object"),
         "properties": .object([
-            "includeScreenshot": .object(["type": .string("boolean")]),
             "pid": .object([
                 "type": .string("integer"), "description": .string("REQUIRED. PID of the target application window."),
             ]),
@@ -1711,14 +1729,13 @@ func setupAndStartServer() async throws -> Server {
         name: "handsfree_press_key_and_traverse",
         description:
             "Simulates pressing a specific key (like Return, Enter, Escape, Tab, Arrow Keys, regular characters) with optional modifiers, then traverses the accessibility tree. Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
-        inputSchema: pressKeySchema
+        inputSchema: withCommonProperties(pressKeySchema)
     )
 
     // *** NEW: Schema and Tool for Scroll Wheel ***
     let scrollSchema: Value = .object([
         "type": .string("object"),
         "properties": .object([
-            "includeScreenshot": .object(["type": .string("boolean")]),
             "pid": .object([
                 "type": .string("integer"), "description": .string("REQUIRED. PID of the target application window."),
             ]),
@@ -1747,13 +1764,12 @@ func setupAndStartServer() async throws -> Server {
         name: "handsfree_scroll_and_traverse",
         description:
             "Simulates a scroll wheel event at the given coordinates within the app specified by PID, then traverses its accessibility tree. Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
-        inputSchema: scrollSchema
+        inputSchema: withCommonProperties(scrollSchema)
     )
 
     let setValueSchema: Value = .object([
         "type": .string("object"),
         "properties": .object([
-            "includeScreenshot": .object(["type": .string("boolean")]),
             "pid": .object([
                 "type": .string("integer"), "description": .string("REQUIRED. PID of the target application window."),
             ]),
@@ -1788,13 +1804,12 @@ func setupAndStartServer() async throws -> Server {
         name: "handsfree_set_value_and_traverse",
         description:
             "Writes a string into the AX element under (x,y) via kAXValueAttribute. Bypasses the input event tap entirely. Use when typing fails (Catalyst right-pane fields, sandboxed/secure-input contexts). Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
-        inputSchema: setValueSchema
+        inputSchema: withCommonProperties(setValueSchema)
     )
 
     let pressAXSchema: Value = .object([
         "type": .string("object"),
         "properties": .object([
-            "includeScreenshot": .object(["type": .string("boolean")]),
             "pid": .object([
                 "type": .string("integer"), "description": .string("REQUIRED. PID of the target application window."),
             ]),
@@ -1825,13 +1840,12 @@ func setupAndStartServer() async throws -> Server {
         name: "handsfree_press_ax_and_traverse",
         description:
             "Performs kAXPressAction on the AX element under (x,y). Use when a synthetic mouse click is dropped (Catalyst right-pane buttons, sandboxed apps). Often the only path that actuates buttons in those apps. Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
-        inputSchema: pressAXSchema
+        inputSchema: withCommonProperties(pressAXSchema)
     )
 
     let setSelectedSchema: Value = .object([
         "type": .string("object"),
         "properties": .object([
-            "includeScreenshot": .object(["type": .string("boolean")]),
             "pid": .object([
                 "type": .string("integer"), "description": .string("REQUIRED. PID of the target application window."),
             ]),
@@ -1866,7 +1880,7 @@ func setupAndStartServer() async throws -> Server {
         name: "handsfree_set_selected_and_traverse",
         description:
             "Sets kAXSelectedAttribute on the AX element under (x,y). Right primitive for Catalyst table rows, sidebar list entries, outline rows, and other selection-bearing controls that expose AXSelected but no AXPress action (where regular click is dropped and press_ax errors with kAXErrorActionUnsupported). Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
-        inputSchema: setSelectedSchema
+        inputSchema: withCommonProperties(setSelectedSchema)
     )
 
     // --- Aggregate list of tools ---
@@ -1973,7 +1987,8 @@ func setupAndStartServer() async throws -> Server {
             options = options.validated()
             fputs("log: handler(CallTool): constructed ActionOptions: \(options)\n", stderr)
 
-            let includeScreenshot = try getOptionalBool(from: params.arguments, key: "includeScreenshot") ?? true
+            // nil = default policy (see shouldCaptureScreenshot); parsed before any action so a bad value fails the call
+            let includeScreenshot = try getOptionalBool(from: params.arguments, key: "includeScreenshot")
 
             // Track whether this tool returns a diff (click/type/press) or full traversal (open/refresh)
             var hasDiff = false
@@ -2376,7 +2391,9 @@ func setupAndStartServer() async throws -> Server {
             let screenshotFilepath = "\(outputDir)/\(screenshotFilename)"
             // Use the effective PID (could be app-switched)
             let screenshotPid = toolResponse.appSwitchPid ?? toolResponse.traversalPid ?? options.pidForTraversal
-            if includeScreenshot, let pid = screenshotPid {
+            let wantsScreenshot = shouldCaptureScreenshot(
+                toolName: params.name, requested: includeScreenshot, isError: isError)
+            if wantsScreenshot, let pid = screenshotPid {
                 screenshotPath = captureWindowScreenshot(
                     pid: pid, outputPath: screenshotFilepath, clickPoint: lastClickPoint,
                     traversalWindowBounds: toolResponse.windowBounds)
