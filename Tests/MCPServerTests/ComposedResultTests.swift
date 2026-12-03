@@ -21,6 +21,13 @@ struct ComposedResultTests {
         #expect(r.traversalAfterError == "t")
     }
 
+    @Test func test_merge_keepsBeforeTraversalFromPrimary() {
+        let before = response([element(#"{"role":"AXButton","text":"Old"}"#)])
+        let r = mergeComposedResults(
+            primary: ActionResult(traversalBefore: before), additional: [], final: ActionResult())
+        #expect(r.traversalBefore?.elements.first?.text == "Old")
+    }
+
     @Test func test_merge_takesAfterTraversalFromFinal() {
         let after = response([element(#"{"role":"AXButton","text":"Sent"}"#)])
         let r = mergeComposedResults(

@@ -627,6 +627,56 @@ func isStructuralNoise(_ role: String, text: String?) -> Bool {
         || lower.contains("menu")
 }
 
+/// Element pair matched across two traversals whose text differs.
+struct ElementChange {
+    let before: ElementData
+    let after: ElementData
+}
+
+struct TraversalChanges {
+    var added: [ElementData] = []
+    var removed: [ElementData] = []
+    var modified: [ElementChange] = []
+}
+
+/// Diff two traversals: elements match by role and position (within 5pt, nearest wins) or, when both
+/// lack a position, by equal text. Pure moves are not changes; only text changes become `modified`.
+func diffTraversals(before: ResponseData, after: ResponseData) -> TraversalChanges {
+    let tolerance = 5.0
+    var afterByRole: [String: [Int]] = [:]
+    for (i, e) in after.elements.enumerated() { afterByRole[e.role, default: []].append(i) }
+    var matched = Set<Int>()
+    var changes = TraversalChanges()
+
+    for b in before.elements {
+        var best: Int?
+        var bestDistance = Double.greatestFiniteMagnitude
+        for i in afterByRole[b.role] ?? [] where !matched.contains(i) {
+            let a = after.elements[i]
+            if let bx = b.x, let by = b.y, let ax = a.x, let ay = a.y {
+                let distance = (bx - ax) * (bx - ax) + (by - ay) * (by - ay)
+                if distance <= tolerance * tolerance && distance < bestDistance {
+                    best = i
+                    bestDistance = distance
+                }
+            } else if b.x == nil, b.y == nil, a.x == nil, a.y == nil, best == nil,
+                let bt = b.text, let at = a.text, bt == at
+            {
+                best = i
+            }
+        }
+        guard let match = best else {
+            changes.removed.append(b)
+            continue
+        }
+        matched.insert(match)
+        let a = after.elements[match]
+        if b.text != a.text { changes.modified.append(ElementChange(before: b, after: a)) }
+    }
+    changes.added = after.elements.enumerated().filter { !matched.contains($0.offset) }.map(\.element)
+    return changes
+}
+
 /// Build a ToolResponse from an ActionResult.
 /// For actions with diff: returns only the diff (enriched with in_viewport on added elements).
 /// For open/refresh: returns the full traversal (enriched with in_viewport).
@@ -667,8 +717,8 @@ func buildToolResponse(_ result: ActionResult, hasDiff: Bool) -> ToolResponse {
     response.windowBounds = windowBounds
     response.sheetDetected = sheetDetected ? true : nil
 
-    if hasDiff, let rawDiff = result.traversalDiff {
-        let coordinateAttrs: Set<String> = ["x", "y", "width", "height"]
+    if hasDiff, let beforeTraversal = result.traversalBefore, let afterTraversal = result.traversalAfter {
+        let rawDiff = diffTraversals(before: beforeTraversal, after: afterTraversal)
 
         // Filter noise, strip coordinates, add in_viewport, resolve text
         let filteredAdded = rawDiff.added
@@ -702,18 +752,11 @@ func buildToolResponse(_ result: ActionResult, hasDiff: Bool) -> ToolResponse {
         for mod in rawDiff.modified {
             if isScrollBarNoise(mod.before.role) || isScrollBarNoise(mod.after.role) { continue }
 
-            let meaningfulChanges = mod.changes.filter { !coordinateAttrs.contains($0.attributeName) }
-            if meaningfulChanges.isEmpty { continue }
-
-            let diffChanges = meaningfulChanges.map {
+            let diffChanges = [
                 DiffAttributeChange(
-                    attributeName: $0.attributeName,
-                    addedText: $0.addedText,
-                    removedText: $0.removedText,
-                    oldValue: $0.oldValue,
-                    newValue: $0.newValue
-                )
-            }
+                    attributeName: "text", addedText: nil, removedText: nil,
+                    oldValue: mod.before.text, newValue: mod.after.text)
+            ]
 
             let beforeVP: Bool?
             if let x = mod.before.x, let y = mod.before.y, !allWindowBounds.isEmpty {
@@ -1994,7 +2037,7 @@ func setupAndStartServer() async throws -> Server {
                 clickRight = isRightClick
                 primaryAction = .input(action: .click(point: rawPoint))
                 options.pidForTraversal = reqPid
-                options.showDiff = true  // enables traverseBefore automatically
+                options.traverseBefore = true
                 hasDiff = true
 
                 // Optional chained actions: type text and/or press a key after the click
@@ -2013,7 +2056,7 @@ func setupAndStartServer() async throws -> Server {
                 let text = try getRequiredString(from: params.arguments, key: "text")
                 primaryAction = .input(action: .type(text: text))
                 options.pidForTraversal = reqPid
-                options.showDiff = true
+                options.traverseBefore = true
                 hasDiff = true
 
                 // Optional chained press after typing
@@ -2031,7 +2074,7 @@ func setupAndStartServer() async throws -> Server {
                 fputs("log: handler(CallTool): parsed modifierFlags: \(flags)\n", stderr)
                 primaryAction = .input(action: .press(keyName: keyName, flags: flags))
                 options.pidForTraversal = reqPid
-                options.showDiff = true
+                options.traverseBefore = true
                 hasDiff = true
 
             case scrollTool.name:
@@ -2049,7 +2092,7 @@ func setupAndStartServer() async throws -> Server {
                 primaryAction = .input(
                     action: .scroll(point: scrollPoint, deltaY: dy, deltaX: dx))
                 options.pidForTraversal = reqPid
-                options.showDiff = true
+                options.traverseBefore = true
                 hasDiff = true
 
             case setValueTool.name:
@@ -2061,7 +2104,7 @@ func setupAndStartServer() async throws -> Server {
                 lastClickPoint = point
                 primaryAction = .input(action: .axSetValue(point: point, value: value, pid: reqPid))
                 options.pidForTraversal = reqPid
-                options.showDiff = true
+                options.traverseBefore = true
                 hasDiff = true
 
             case pressAXTool.name:
@@ -2072,7 +2115,7 @@ func setupAndStartServer() async throws -> Server {
                 lastClickPoint = point
                 primaryAction = .input(action: .axPress(point: point, pid: reqPid))
                 options.pidForTraversal = reqPid
-                options.showDiff = true
+                options.traverseBefore = true
                 hasDiff = true
 
             case setSelectedTool.name:
@@ -2084,7 +2127,7 @@ func setupAndStartServer() async throws -> Server {
                 lastClickPoint = point
                 primaryAction = .input(action: .axSetSelected(point: point, selected: selected, pid: reqPid))
                 options.pidForTraversal = reqPid
-                options.showDiff = true
+                options.traverseBefore = true
                 hasDiff = true
 
             case refreshTool.name:
@@ -2222,8 +2265,7 @@ func setupAndStartServer() async throws -> Server {
                 }.value
                 fputs("log: handler(CallTool): composed — final traversal done.\n", stderr)
 
-                // No diff in composed mode (before/after still present for context)
-                hasDiff = false
+                // Composed mode keeps the primary before-traversal, so the diff is computed as in single actions
                 actionResult = mergeComposedResults(
                     primary: primaryResult, additional: additionalResults, final: finalResult)
             }
