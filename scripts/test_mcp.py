@@ -523,10 +523,11 @@ def test_visible_elements(client: MCPClient, pid: int) -> bool:
         else:
             fail("Click summary missing file_size line")
             passed = False
-        if "hint:" in click_raw or "grep" in click_raw:
-            ok("Click summary has grep hint")
+        # Short responses are inlined under "content:" instead of carrying a grep hint
+        if "hint:" in click_raw or "grep" in click_raw or "content:" in click_raw:
+            ok("Click summary has grep hint or inline content")
         else:
-            fail("Click summary missing grep hint")
+            fail("Click summary has neither grep hint nor inline content")
             passed = False
         # visible_elements may or may not be present depending on diff.added
         if "visible_elements:" in click_raw:
