@@ -1024,9 +1024,9 @@ func buildCompactSummary(
     return lines.joined(separator: "\n")
 }
 
-/// The dump itself, indented under "content:", when it has at most `maxLines` lines; otherwise empty.
-func inlineContent(_ fileText: String, maxLines: Int = 20) -> [String] {
-    guard !fileText.isEmpty else { return [] }
+/// The dump itself, indented under "content:", when it has at most `maxLines` lines and `maxBytes` bytes; otherwise empty.
+func inlineContent(_ fileText: String, maxLines: Int = 20, maxBytes: Int = 2000) -> [String] {
+    guard !fileText.isEmpty, fileText.utf8.count <= maxBytes else { return [] }
     let fileLines = fileText.split(separator: "\n", omittingEmptySubsequences: false)
     guard fileLines.count <= maxLines else { return [] }
     return ["content:"] + fileLines.map { "  \($0)" }
@@ -1175,11 +1175,13 @@ func buildFlatTextResponse(_ toolResponse: ToolResponse) -> String {
         for mod in diff.modified {
             var changeParts: [String] = []
             for change in mod.changes {
-                let old = change.oldValue ?? change.removedText ?? ""
-                let new = change.newValue ?? change.addedText ?? ""
+                let old = truncate(change.oldValue ?? change.removedText ?? "", maxLen: 80)
+                let new = truncate(change.newValue ?? change.addedText ?? "", maxLen: 80)
                 changeParts.append("\(change.attributeName): '\(old)' -> '\(new)'")
             }
-            lines.append("~ [\(mod.after.role)] \"\(mod.after.text ?? "")\" | \(changeParts.joined(separator: ", "))")
+            lines.append(
+                "~ [\(mod.after.role)] \"\(truncate(mod.after.text ?? "", maxLen: 80))\" | \(changeParts.joined(separator: ", "))"
+            )
         }
     }
 
@@ -1565,7 +1567,7 @@ func setupAndStartServer() async throws -> Server {
         "properties": .object([
             "identifier": .object([
                 "type": .string("string"), "description": .string("REQUIRED. App name, path, or bundle ID."),
-            ]),
+            ])
         ]),
         "required": .array([.string("identifier")]),
     ])
@@ -1689,7 +1691,7 @@ func setupAndStartServer() async throws -> Server {
         "properties": .object([
             "pid": .object([
                 "type": .string("integer"), "description": .string("REQUIRED. PID of the application to traverse."),
-            ]),
+            ])
             // Add optional options here if needed later
         ]),
         "required": .array([.string("pid")]),

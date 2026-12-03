@@ -45,4 +45,30 @@ struct SummaryTests {
         #expect(long.contains("hint:"))
         #expect(long.contains("visible_elements:"))
     }
+
+    @Test func test_inline_hugeLinesNotInlined() {
+        let huge = "~ [AXTextArea] \"" + String(repeating: "x", count: 5000) + "\""
+        #expect(inlineContent(huge).isEmpty)
+    }
+
+    @Test func test_flatText_truncatesLongTextChanges() {
+        let old = String(repeating: "a", count: 500)
+        let new = String(repeating: "b", count: 500)
+        var response = ToolResponse()
+        let before = DiffElementData(role: "AXTextArea", text: old)
+        let after = DiffElementData(role: "AXTextArea", text: new)
+        response.diff = EnrichedTraversalDiff(
+            added: [], removed: [],
+            modified: [
+                DiffModifiedElement(
+                    before: before, after: after,
+                    changes: [
+                        DiffAttributeChange(
+                            attributeName: "text", addedText: nil, removedText: nil, oldValue: old, newValue: new)
+                    ])
+            ])
+        let flat = buildFlatTextResponse(response)
+        #expect(flat.count < 400)
+        #expect(flat.contains("..."))
+    }
 }
