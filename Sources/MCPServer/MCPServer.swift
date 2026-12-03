@@ -798,7 +798,9 @@ func buildCompactSummary(
     var lines: [String] = []
 
     // Status line
-    let status = (toolResponse.primaryActionError != nil || toolResponse.traversalError != nil || writeError != nil) ? "error" : "success"
+    let status =
+        (toolResponse.primaryActionError != nil || toolResponse.traversalError != nil || writeError != nil)
+        ? "error" : "success"
     lines.append("status: \(status)")
 
     // PID and app
@@ -814,18 +816,18 @@ func buildCompactSummary(
 
     // File path + metadata
     if let filepath = filepath {
-    lines.append("file: \(filepath)")
-    let elementCount: Int
-    if let traversal = toolResponse.traversal {
-        elementCount = traversal.elements.count
-    } else {
-        let added = toolResponse.diff?.added.count ?? 0
-        let removed = toolResponse.diff?.removed.count ?? 0
-        let modified = toolResponse.diff?.modified.count ?? 0
-        elementCount = added + removed + modified
-    }
-    lines.append("file_size: \(fileSize) bytes (\(elementCount) elements)")
-    lines.append("hint: grep -n 'AXButton' \(filepath)  # search by role or text")
+        lines.append("file: \(filepath)")
+        let elementCount: Int
+        if let traversal = toolResponse.traversal {
+            elementCount = traversal.elements.count
+        } else {
+            let added = toolResponse.diff?.added.count ?? 0
+            let removed = toolResponse.diff?.removed.count ?? 0
+            let modified = toolResponse.diff?.modified.count ?? 0
+            elementCount = added + removed + modified
+        }
+        lines.append("file_size: \(fileSize) bytes (\(elementCount) elements)")
+        lines.append("hint: grep -n 'AXButton' \(filepath)  # search by role or text")
     }
     if let writeError = writeError { lines.append("file_error: \(writeError)") }
     if let screenshotPath = screenshotPath {
@@ -1471,7 +1473,7 @@ func setupAndStartServer() async throws -> Server {
             "includeScreenshot": .object(["type": .string("boolean")]),
             "identifier": .object([
                 "type": .string("string"), "description": .string("REQUIRED. App name, path, or bundle ID."),
-            ])
+            ]),
         ]),
         "required": .array([.string("identifier")]),
     ])
@@ -1598,7 +1600,7 @@ func setupAndStartServer() async throws -> Server {
             "includeScreenshot": .object(["type": .string("boolean")]),
             "pid": .object([
                 "type": .string("integer"), "description": .string("REQUIRED. PID of the application to traverse."),
-            ])
+            ]),
             // Add optional options here if needed later
         ]),
         "required": .array([.string("pid")]),
@@ -2154,9 +2156,13 @@ func setupAndStartServer() async throws -> Server {
                     let adjusted = await scrollIntoViewIfNeeded(pid: pid, point: point)
                     try InputGuard.shared.throwIfCancelled()
                     lastClickPoint = adjusted
-                    if clickDouble { primaryAction = .input(action: .doubleClick(point: adjusted)) }
-                    else if clickRight { primaryAction = .input(action: .rightClick(point: adjusted)) }
-                    else { primaryAction = .input(action: .click(point: adjusted)) }
+                    if clickDouble {
+                        primaryAction = .input(action: .doubleClick(point: adjusted))
+                    } else if clickRight {
+                        primaryAction = .input(action: .rightClick(point: adjusted))
+                    } else {
+                        primaryAction = .input(action: .click(point: adjusted))
+                    }
                 }
             }
 
@@ -2197,7 +2203,9 @@ func setupAndStartServer() async throws -> Server {
                 minOpts.pidForTraversal = options.pidForTraversal
                 var additionalResults: [ActionResult] = []
                 for additionalAction in additionalActions {
-                    if primaryResult.primaryActionError != nil || additionalResults.last?.primaryActionError != nil { break }
+                    if primaryResult.primaryActionError != nil || additionalResults.last?.primaryActionError != nil {
+                        break
+                    }
                     try? await Task.sleep(nanoseconds: 100_000_000)  // 100ms between actions
                     if isDisruptive { try InputGuard.shared.throwIfCancelled() }
                     additionalResults.append(
@@ -2308,9 +2316,9 @@ func setupAndStartServer() async throws -> Server {
                 writtenPath = filepath
             } catch {
                 isError = true
-                writeError = "Action result: \(actionResult.primaryActionError ?? "completed"); failed to save tree: \(error.localizedDescription)"
+                writeError =
+                    "Action result: \(actionResult.primaryActionError ?? "completed"); failed to save tree: \(error.localizedDescription)"
             }
-
 
             // --- Capture window screenshot ---
             var screenshotPath: String?
