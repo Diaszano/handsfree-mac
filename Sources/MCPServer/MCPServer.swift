@@ -870,13 +870,9 @@ func buildCompactSummary(
             let modified = toolResponse.diff?.modified.count ?? 0
             elementCount = added + removed + modified
         }
-        lines.append("file_size: \(fileSize) bytes (\(elementCount) elements)")
+        lines.append("elements: \(elementCount)")
         inline = inlineContent(fileText)
-        if inline.isEmpty {
-            lines.append("hint: grep -n 'AXButton' \(filepath)  # search by role or text")
-        } else {
-            lines.append(contentsOf: inline)
-        }
+        lines.append(contentsOf: inline)
     }
     if let writeError = writeError { lines.append("file_error: \(writeError)") }
     if let screenshotPath = screenshotPath {
