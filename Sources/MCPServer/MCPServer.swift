@@ -2176,14 +2176,16 @@ func setupAndStartServer() async throws -> Server {
             // --- Determine if this tool is disruptive (takes over input/focus) ---
             let isDisruptive = params.name != refreshTool.name
 
-            // --- Save frontmost app + cursor before disruptive actions ---
+            // --- Save frontmost app for every tool (the SDK's traversal activates the target app) ---
+            savedFrontmostApp = NSWorkspace.shared.frontmostApplication
+
+            // --- Save cursor and engage the input guard before disruptive actions ---
             if isDisruptive {
-                savedFrontmostApp = NSWorkspace.shared.frontmostApplication
                 let nsPos = NSEvent.mouseLocation
                 if let primaryScreen = NSScreen.screens.first {
                     savedCursorPos = CGPoint(x: nsPos.x, y: primaryScreen.frame.height - nsPos.y)
                     fputs(
-                        "log: handler(CallTool): saved cursor \(savedCursorPos!) and frontmost app '\(savedFrontmostApp?.localizedName ?? "nil")' (PID \(savedFrontmostApp?.processIdentifier ?? 0))\n",
+                        "log: handler(CallTool): saved cursor \(savedCursorPos!)\n",
                         stderr)
                 }
 

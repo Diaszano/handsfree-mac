@@ -366,9 +366,19 @@ def test_click(client: MCPClient, pid: int, search: Optional[str] = None) -> boo
         return False
 
 
+def frontmost_app() -> str:
+    asn = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True).stdout.strip()
+    return subprocess.run(["lsappinfo", "info", "-only", "name", asn], capture_output=True, text=True).stdout.strip()
+
+
 def test_refresh(client: MCPClient, pid: int) -> bool:
     section("Test: refresh_traversal")
+    front_before = frontmost_app()
     result = client.call_tool("handsfree_refresh_traversal", {"pid": pid})
+    front_after = frontmost_app()
+    if front_after != front_before:
+        fail(f"Refresh stole focus: {front_before} -> {front_after}")
+        return False
 
     if result.status != "success":
         fail(f"Refresh failed: {result.error}")
