@@ -836,7 +836,7 @@ func rankElementMatches(_ elements: [EnrichedElementData], search: String, role:
 /// The full JSON is written to a file; this summary contains just the key info + file path.
 func buildCompactSummary(
     toolName: String, params: CallTool.Parameters, toolResponse: ToolResponse, filepath: String?, fileSize: Int,
-    screenshotPath: String? = nil, writeError: String? = nil
+    screenshotPath: String? = nil, writeError: String? = nil, fileText: String = ""
 ) -> String {
     var lines: [String] = []
 
@@ -858,6 +858,7 @@ func buildCompactSummary(
     }
 
     // File path + metadata
+    var inline: [String] = []
     if let filepath = filepath {
         lines.append("file: \(filepath)")
         let elementCount: Int
@@ -870,7 +871,12 @@ func buildCompactSummary(
             elementCount = added + removed + modified
         }
         lines.append("file_size: \(fileSize) bytes (\(elementCount) elements)")
-        lines.append("hint: grep -n 'AXButton' \(filepath)  # search by role or text")
+        inline = inlineContent(fileText)
+        if inline.isEmpty {
+            lines.append("hint: grep -n 'AXButton' \(filepath)  # search by role or text")
+        } else {
+            lines.append(contentsOf: inline)
+        }
     }
     if let writeError = writeError { lines.append("file_error: \(writeError)") }
     if let screenshotPath = screenshotPath {
@@ -989,12 +995,12 @@ func buildCompactSummary(
         }
     }
 
-    // Inline visible interactive elements
-    if let traversal = toolResponse.traversal {
+    // Inline visible interactive elements (skipped when the whole file is already inline)
+    if inline.isEmpty, let traversal = toolResponse.traversal {
         // Full traversal (open/refresh): show all visible interactive elements
         let visLines = buildVisibleElementsSection(elements: traversal.elements, label: "visible_elements")
         lines.append(contentsOf: visLines)
-    } else if let diff = toolResponse.diff, !diff.added.isEmpty {
+    } else if inline.isEmpty, let diff = toolResponse.diff, !diff.added.isEmpty {
         // Diff (click/type/press/scroll): show newly added visible elements
         let visLines = buildVisibleElementsSection(
             elements: diff.added, label: "visible_elements", interactiveCap: 20, textCap: 10)
@@ -1016,6 +1022,14 @@ func buildCompactSummary(
     }
 
     return lines.joined(separator: "\n")
+}
+
+/// The dump itself, indented under "content:", when it has at most `maxLines` lines; otherwise empty.
+func inlineContent(_ fileText: String, maxLines: Int = 20) -> [String] {
+    guard !fileText.isEmpty else { return [] }
+    let fileLines = fileText.split(separator: "\n", omittingEmptySubsequences: false)
+    guard fileLines.count <= maxLines else { return [] }
+    return ["content:"] + fileLines.map { "  \($0)" }
 }
 
 /// Build a short diff summary string like "3 added, 2 removed, 1 modified."
@@ -2370,7 +2384,8 @@ func setupAndStartServer() async throws -> Server {
 
             let summary = buildCompactSummary(
                 toolName: params.name, params: params, toolResponse: toolResponse, filepath: writtenPath,
-                fileSize: resultTextString.utf8.count, screenshotPath: screenshotPath, writeError: writeError)
+                fileSize: resultTextString.utf8.count, screenshotPath: screenshotPath, writeError: writeError,
+                fileText: resultTextString)
             fputs("log: handler(CallTool): returning compact summary (\(summary.count) chars)\n", stderr)
 
             return .init(content: [.text(text: summary, annotations: nil, _meta: nil)], isError: isError)
