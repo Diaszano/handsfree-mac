@@ -108,11 +108,21 @@ func optionalPoint(from args: [String: Value]?) -> (x: Int, y: Int) {
     return (Int(x ?? 0), Int(y ?? 0))
 }
 
-/// Bring the target app to the front so input lands in it.
+/// Polls `condition` until it holds (checked before the first wait) or `timeout` seconds pass.
+func waitUntil(timeout: TimeInterval, pollNanoseconds: UInt64 = 20_000_000, _ condition: () -> Bool) async -> Bool {
+    let deadline = Date().addingTimeInterval(timeout)
+    while true {
+        if condition() { return true }
+        if Date() >= deadline { return false }
+        try? await Task.sleep(nanoseconds: pollNanoseconds)
+    }
+}
+
+/// Bring the target app to the front so input lands in it; returns as soon as it is active.
 func activateApp(pid: pid_t) async {
-    guard let runningApp = NSRunningApplication(processIdentifier: pid) else { return }
+    guard let runningApp = NSRunningApplication(processIdentifier: pid), !runningApp.isActive else { return }
     runningApp.activate(options: [])
-    try? await Task.sleep(nanoseconds: 200_000_000)  // 200ms for activation
+    _ = await waitUntil(timeout: 0.5) { runningApp.isActive }
 }
 
 // --- NEW Helper to parse modifier flags ---
