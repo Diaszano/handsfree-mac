@@ -17,6 +17,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 import argparse
 import queue
 import re
@@ -358,12 +359,30 @@ def test_click(client: MCPClient, pid: int, search: Optional[str] = None) -> boo
         "pid": pid, "x": x, "y": y, "width": w, "height": h,
     })
 
-    if result.status == "success":
-        ok(f"Click succeeded: {result.summary}")
-        return True
-    else:
+    if result.status != "success":
         fail(f"Click failed: {result.error}")
         return False
+    ok(f"Click succeeded: {result.summary}")
+
+    if search:
+        # Clicking by `element` already traverses to find it: that traversal must double as the diff's "before".
+        # Count the SDK's own pre-action traversals (stderr is drained by a thread, so wait a moment).
+        marker = "Pre-action traversal complete"
+        before = sum(marker in line for line in client._stderr_lines)
+        result = client.call_tool("handsfree_click_and_traverse", {"pid": pid, "element": search})
+        time.sleep(0.5)
+        extra = sum(marker in line for line in client._stderr_lines) - before
+        if result.status != "success":
+            fail(f"Click by element failed: {result.error}")
+            return False
+        if extra > 0:
+            fail(f"Click by element ran {extra} redundant pre-action traversal(s)")
+            return False
+        if "No diff" in result.summary:
+            fail(f"Click by element lost its diff: {result.summary}")
+            return False
+        ok("Click by element reuses the search traversal")
+    return True
 
 
 def frontmost_app() -> str:

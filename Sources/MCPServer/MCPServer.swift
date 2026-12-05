@@ -1646,6 +1646,9 @@ func setupAndStartServer() async throws -> Server {
             // Extra actions to perform after the primary action (type, press) before the final traversal
             var additionalActions: [InputAction] = []
 
+            // Traversal taken to find a clicked `element`; reused as the diff's before-state
+            var searchTraversal: ResponseData?
+
             switch params.name {
             case openAppTool.name:
                 let identifier = try getRequiredString(from: params.arguments, key: "identifier")
@@ -1672,6 +1675,7 @@ func setupAndStartServer() async throws -> Server {
                         return try traverseAccessibilityTree(
                             pid: reqPid, onlyVisibleElements: options.onlyVisibleElements)
                     }.value
+                    searchTraversal = traversal
                     let windowBounds = getWindowBoundsFromTraversal(traversal) ?? getWindowBoundsFromAPI(pid: reqPid)
                     let allBounds = getAllWindowBoundsFromTraversal(traversal)
                     let enriched = enrichResponseData(traversal, windowBounds: windowBounds, allWindowBounds: allBounds)
@@ -1873,6 +1877,8 @@ func setupAndStartServer() async throws -> Server {
                 try InputGuard.shared.throwIfCancelled()
                 if let point = clickPoint {
                     let adjusted = await scrollIntoViewIfNeeded(pid: pid, point: point)
+                    // Scrolling changes the tree: the search traversal is no longer the true before-state
+                    if adjusted != point { searchTraversal = nil }
                     try InputGuard.shared.throwIfCancelled()
                     lastClickPoint = adjusted
                     if clickDouble {
@@ -1889,7 +1895,8 @@ func setupAndStartServer() async throws -> Server {
             let isInputAction = hasDiff
 
             // --- Execute the Action using MacosUseSDK ---
-            let actionResult: ActionResult
+            if searchTraversal != nil { options.traverseBefore = false }
+            var actionResult: ActionResult
             if additionalActions.isEmpty {
                 // Normal single-action path
                 actionResult = await Task { @MainActor in
@@ -1951,6 +1958,7 @@ func setupAndStartServer() async throws -> Server {
                 actionResult = mergeComposedResults(
                     primary: primaryResult, additional: additionalResults, final: finalResult)
             }
+            if let before = searchTraversal { actionResult.traversalBefore = before }
 
             // --- Disengage input guard and check for late cancellation ---
             if isDisruptive {
