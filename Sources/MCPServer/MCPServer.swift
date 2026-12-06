@@ -573,52 +573,84 @@ func enrichResponseData(_ response: ResponseData, windowBounds: CGRect?, allWind
     )
 }
 
-/// Look up text for a container element (AXRow, AXCell) by:
-/// 1. Coordinate containment — find a text-bearing child within the element's bounds
-/// 2. List proximity — the traversal is depth-first, so children follow the parent;
-///    find the element in the flat list and check the next few entries for text.
-///    This handles off-screen elements whose children have no coordinates.
-func findTextForElement(_ element: ElementData, in traversal: ResponseData?) -> String? {
-    if let text = element.text, !text.isEmpty { return text }
-    guard let elements = traversal?.elements else { return nil }
+/// Grid cell of `value` for cells of `size` points, clamped so odd coordinates cannot overflow Int.
+func gridCell(_ value: Double, size: Double) -> Int {
+    guard value.isFinite else { return 0 }
+    return Int(max(-1e9, min(1e9, (value / size).rounded(.down))))
+}
 
-    // Strategy 1: coordinate containment (works for visible elements)
-    if let x = element.x, let y = element.y,
-        let w = element.width, let h = element.height
-    {
-        let bounds = CGRect(x: x, y: y, width: w, height: h)
-        for el in elements {
-            if let elText = el.text, !elText.isEmpty,
-                let elX = el.x, let elY = el.y,
-                bounds.contains(CGPoint(x: elX, y: elY))
-            {
-                return elText
-            }
+/// Text lookup for diff elements without scanning the whole traversal for each one.
+/// Same results as the original linear scans: containment picks the first text element (in traversal
+/// order) inside the frame; proximity picks the first same-role element within 2pt and reads the next entries.
+struct TextIndex {
+    private let elements: [ElementData]
+    private let texted: [(index: Int, x: Double, y: Double)]  // elements with text and a position, sorted by y
+    private let grid: [String: [Int]]  // role + 2pt cell -> ascending element indices
+
+    init(_ traversal: ResponseData?) {
+        elements = traversal?.elements ?? []
+        var texted: [(index: Int, x: Double, y: Double)] = []
+        var grid: [String: [Int]] = [:]
+        for (i, el) in elements.enumerated() {
+            guard let x = el.x, let y = el.y else { continue }
+            if let text = el.text, !text.isEmpty { texted.append((i, x, y)) }
+            grid[TextIndex.key(el.role, x, y), default: []].append(i)
         }
+        self.texted = texted.sorted { ($0.y, $0.index) < ($1.y, $1.index) }
+        self.grid = grid
     }
 
-    // Strategy 2: list proximity (works for off-screen elements)
-    // Use approximate coordinate matching (±2px) to handle floating-point differences
-    if let x = element.x, let y = element.y {
-        for (i, el) in elements.enumerated() {
-            if el.role == element.role,
-                let elX = el.x, let elY = el.y,
-                abs(elX - x) < 2, abs(elY - y) < 2
-            {
-                // Found the element — look at next few entries for text
-                for j in (i + 1)..<min(i + 6, elements.count) {
-                    if let text = elements[j].text, !text.isEmpty {
-                        return text
+    private static func key(_ role: String, _ x: Double, _ y: Double) -> String {
+        "\(role)|\(gridCell(x, size: 2))|\(gridCell(y, size: 2))"
+    }
+
+    func text(for element: ElementData) -> String? {
+        if let text = element.text, !text.isEmpty { return text }
+        if let x = element.x, let y = element.y, let w = element.width, let h = element.height {
+            let bounds = CGRect(x: x, y: y, width: w, height: h)
+            var low = 0
+            var high = texted.count
+            while low < high {  // first entry with y >= bounds.minY
+                let mid = (low + high) / 2
+                if texted[mid].y < bounds.minY { low = mid + 1 } else { high = mid }
+            }
+            var best: Int?
+            var k = low
+            while k < texted.count, texted[k].y <= bounds.maxY {
+                let candidate = texted[k]
+                if bounds.contains(CGPoint(x: candidate.x, y: candidate.y)), best == nil || candidate.index < best! {
+                    best = candidate.index
+                }
+                k += 1
+            }
+            if let best { return elements[best].text }
+        }
+        if let x = element.x, let y = element.y {
+            var first: Int?
+            for dx in -1...1 {
+                for dy in -1...1 {
+                    let cell = TextIndex.key(element.role, x + 2 * Double(dx), y + 2 * Double(dy))
+                    for i in grid[cell] ?? []
+                    where abs((elements[i].x ?? .infinity) - x) < 2 && abs((elements[i].y ?? .infinity) - y) < 2 {
+                        if first == nil || i < first! { first = i }
+                        break
                     }
-                    // Stop if we hit another row (left the subtree)
+                }
+            }
+            if let i = first {
+                for j in (i + 1)..<min(i + 6, elements.count) {
+                    if let text = elements[j].text, !text.isEmpty { return text }
                     if elements[j].role.contains("AXRow") && j > i + 1 { break }
                 }
-                break
             }
         }
+        return nil
     }
+}
 
-    return nil
+/// Text for a container element (AXRow, AXCell): see `TextIndex`. Build the index once when looking up many.
+func findTextForElement(_ element: ElementData, in traversal: ResponseData?) -> String? {
+    TextIndex(traversal).text(for: element)
 }
 
 /// Returns true if the role represents a scroll-bar component (noise in diffs).
@@ -653,27 +685,42 @@ struct TraversalChanges {
 /// lack a position, by equal text. Pure moves are not changes; only text changes become `modified`.
 func diffTraversals(before: ResponseData, after: ResponseData) -> TraversalChanges {
     let tolerance = 5.0
-    var afterByRole: [String: [Int]] = [:]
-    for (i, e) in after.elements.enumerated() { afterByRole[e.role, default: []].append(i) }
+    func cellKey(_ role: String, _ x: Double, _ y: Double) -> String {
+        "\(role)|\(gridCell(x, size: tolerance))|\(gridCell(y, size: tolerance))"
+    }
+    // Candidates per role+cell (positioned) or role+text (no position at all), as ascending indices
+    var positioned: [String: [Int]] = [:]
+    var positionless: [String: [Int]] = [:]
+    for (i, a) in after.elements.enumerated() {
+        if let x = a.x, let y = a.y {
+            positioned[cellKey(a.role, x, y), default: []].append(i)
+        } else if a.x == nil, a.y == nil, let text = a.text {
+            positionless["\(a.role)|\(text)", default: []].append(i)
+        }
+    }
     var matched = Set<Int>()
     var changes = TraversalChanges()
 
     for b in before.elements {
         var best: Int?
-        var bestDistance = Double.greatestFiniteMagnitude
-        for i in afterByRole[b.role] ?? [] where !matched.contains(i) {
-            let a = after.elements[i]
-            if let bx = b.x, let by = b.y, let ax = a.x, let ay = a.y {
-                let distance = (bx - ax) * (bx - ax) + (by - ay) * (by - ay)
-                if distance <= tolerance * tolerance && distance < bestDistance {
-                    best = i
-                    bestDistance = distance
+        if let bx = b.x, let by = b.y {
+            var bestDistance = Double.greatestFiniteMagnitude
+            for dx in -1...1 {
+                for dy in -1...1 {
+                    let key = cellKey(b.role, bx + tolerance * Double(dx), by + tolerance * Double(dy))
+                    for i in positioned[key] ?? [] where !matched.contains(i) {
+                        let a = after.elements[i]
+                        let distance = (bx - (a.x ?? 0)) * (bx - (a.x ?? 0)) + (by - (a.y ?? 0)) * (by - (a.y ?? 0))
+                        guard distance <= tolerance * tolerance else { continue }
+                        if distance < bestDistance || (distance == bestDistance && i < (best ?? Int.max)) {
+                            best = i
+                            bestDistance = distance
+                        }
+                    }
                 }
-            } else if b.x == nil, b.y == nil, a.x == nil, a.y == nil, best == nil,
-                let bt = b.text, let at = a.text, bt == at
-            {
-                best = i
             }
+        } else if b.x == nil, b.y == nil, let text = b.text {
+            best = positionless["\(b.role)|\(text)"]?.first { !matched.contains($0) }
         }
         guard let match = best else {
             changes.removed.append(b)
@@ -729,6 +776,8 @@ func buildToolResponse(_ result: ActionResult, hasDiff: Bool) -> ToolResponse {
 
     if hasDiff, let beforeTraversal = result.traversalBefore, let afterTraversal = result.traversalAfter {
         let rawDiff = diffTraversals(before: beforeTraversal, after: afterTraversal)
+        let afterText = TextIndex(afterTraversal)
+        let beforeText = TextIndex(beforeTraversal)
 
         // Filter noise, strip coordinates, add in_viewport, resolve text
         let filteredAdded = rawDiff.added
@@ -740,7 +789,7 @@ func buildToolResponse(_ result: ActionResult, hasDiff: Bool) -> ToolResponse {
                 } else {
                     inViewport = nil
                 }
-                let text = findTextForElement(element, in: result.traversalAfter)
+                let text = afterText.text(for: element)
                 return DiffElementData(
                     role: element.role, text: text, in_viewport: inViewport,
                     x: element.x, y: element.y, width: element.width, height: element.height)
@@ -750,7 +799,7 @@ func buildToolResponse(_ result: ActionResult, hasDiff: Bool) -> ToolResponse {
         let filteredRemoved = rawDiff.removed
             .filter { !isScrollBarNoise($0.role) }
             .map { element -> DiffElementData in
-                let text = findTextForElement(element, in: result.traversalBefore)
+                let text = beforeText.text(for: element)
                 return DiffElementData(
                     role: element.role, text: text, in_viewport: nil,
                     x: element.x, y: element.y, width: element.width, height: element.height)
@@ -782,13 +831,13 @@ func buildToolResponse(_ result: ActionResult, hasDiff: Bool) -> ToolResponse {
                 afterVP = nil
             }
 
-            let beforeText = findTextForElement(mod.before, in: result.traversalBefore)
-            let afterText = findTextForElement(mod.after, in: result.traversalAfter)
+            let beforeElementText = beforeText.text(for: mod.before)
+            let afterElementText = afterText.text(for: mod.after)
 
             filteredModified.append(
                 DiffModifiedElement(
-                    before: DiffElementData(role: mod.before.role, text: beforeText, in_viewport: beforeVP),
-                    after: DiffElementData(role: mod.after.role, text: afterText, in_viewport: afterVP),
+                    before: DiffElementData(role: mod.before.role, text: beforeElementText, in_viewport: beforeVP),
+                    after: DiffElementData(role: mod.after.role, text: afterElementText, in_viewport: afterVP),
                     changes: diffChanges
                 ))
         }
