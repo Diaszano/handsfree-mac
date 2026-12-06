@@ -5,13 +5,9 @@ import MCP
 
 /// Properties every tool accepts, appended to each tool's own schema.
 let commonToolProperties: [String: Value] = [
-    "includeScreenshot": property(
-        "boolean", "Optional. Save a PNG of the target window. Default: only on open_application and on errors."),
-    "onlyVisibleElements": property(
-        "boolean",
-        "Optional. Traverse only on-screen elements: faster and a smaller dump, but off-screen items are missing."),
-    "delayAfterAction": property(
-        "number", "Optional. Seconds to wait after the action before traversing (default 0.2). Raise for slow UIs."),
+    "includeScreenshot": property("boolean", "Save a PNG of the window (default: only on open and on errors)."),
+    "onlyVisibleElements": property("boolean", "Traverse only on-screen elements: faster, smaller dump."),
+    "delayAfterAction": property("number", "Seconds to wait after the action (default 0.2)."),
 ]
 
 /// `schema` plus `commonToolProperties`; a property the schema already defines wins.
