@@ -1639,7 +1639,7 @@ func setupAndStartServer() async throws -> Server {
 
     let server = Server(
         name: "SwiftMacOSServerDirect",
-        version: "1.0.1",  // x-release-please-version
+        version: "1.1.0",  // x-release-please-version
         instructions: serverInstructions,
         capabilities: .init(
             tools: .init(listChanged: true)
