@@ -17,6 +17,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 import argparse
 import queue
 import re
@@ -358,12 +359,30 @@ def test_click(client: MCPClient, pid: int, search: Optional[str] = None) -> boo
         "pid": pid, "x": x, "y": y, "width": w, "height": h,
     })
 
-    if result.status == "success":
-        ok(f"Click succeeded: {result.summary}")
-        return True
-    else:
+    if result.status != "success":
         fail(f"Click failed: {result.error}")
         return False
+    ok(f"Click succeeded: {result.summary}")
+
+    if search:
+        # Clicking by `element` already traverses to find it: that traversal must double as the diff's "before".
+        # Count the SDK's own pre-action traversals (stderr is drained by a thread, so wait a moment).
+        marker = "Pre-action traversal complete"
+        before = sum(marker in line for line in client._stderr_lines)
+        result = client.call_tool("handsfree_click_and_traverse", {"pid": pid, "element": search})
+        time.sleep(0.5)
+        extra = sum(marker in line for line in client._stderr_lines) - before
+        if result.status != "success":
+            fail(f"Click by element failed: {result.error}")
+            return False
+        if extra > 0:
+            fail(f"Click by element ran {extra} redundant pre-action traversal(s)")
+            return False
+        if "No diff" in result.summary:
+            fail(f"Click by element lost its diff: {result.summary}")
+            return False
+        ok("Click by element reuses the search traversal")
+    return True
 
 
 def frontmost_app() -> str:
@@ -462,7 +481,7 @@ def test_element_cap(client: MCPClient) -> bool:
 
 
 def test_visible_elements(client: MCPClient, pid: int) -> bool:
-    """Test that compact summaries include file_size, guidance, and visible_elements."""
+    """Test that compact summaries include the elements count and visible_elements."""
     section("Test: visible_elements in compact summary")
     passed = True
 
@@ -471,17 +490,10 @@ def test_visible_elements(client: MCPClient, pid: int) -> bool:
     raw = result.raw
 
     # Check file_size line
-    if "file_size:" in raw and "bytes" in raw and "elements)" in raw:
-        ok("Refresh summary has file_size line")
+    if "elements:" in raw:
+        ok("Refresh summary has elements line")
     else:
-        fail("Refresh summary missing file_size line")
-        passed = False
-
-    # Check guidance line
-    if "hint:" in raw or "grep" in raw:
-        ok("Refresh summary has grep hint")
-    else:
-        fail("Refresh summary missing grep hint")
+        fail("Refresh summary missing elements line")
         passed = False
 
     # Check visible_elements section
@@ -518,16 +530,10 @@ def test_visible_elements(client: MCPClient, pid: int) -> bool:
             "width": candidate.get("width", 0), "height": candidate.get("height", 0),
         })
         click_raw = click_result.raw
-        if "file_size:" in click_raw:
-            ok("Click summary has file_size line")
+        if "elements:" in click_raw:
+            ok("Click summary has elements line")
         else:
-            fail("Click summary missing file_size line")
-            passed = False
-        # Short responses are inlined under "content:" instead of carrying a grep hint
-        if "hint:" in click_raw or "grep" in click_raw or "content:" in click_raw:
-            ok("Click summary has grep hint or inline content")
-        else:
-            fail("Click summary has neither grep hint nor inline content")
+            fail("Click summary missing elements line")
             passed = False
         # visible_elements may or may not be present depending on diff.added
         if "visible_elements:" in click_raw:

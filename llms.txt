@@ -99,15 +99,12 @@ Reads the current accessibility tree without performing any action. Useful for c
 
 ## Common Optional Parameters
 
-These can be passed to any tool to override default behavior:
+These can be passed to any tool to override default behavior. The server computes the before/after diff itself.
 
-- `traverseBefore` (boolean): Traverse accessibility tree before the action
-- `traverseAfter` (boolean): Traverse after the action (default: true)
-- `showDiff` (boolean): Include a diff between before/after traversals
 - `onlyVisibleElements` (boolean): Limit traversal to visible elements
-- `showAnimation` (boolean): Show visual feedback animation for actions
-- `animationDuration` (number): Duration of feedback animation
 - `delayAfterAction` (number): Delay in seconds after performing the action
+
+Environment: `HANDSFREE_OUTPUT_DIR` sets where dumps and screenshots are written (default `$TMPDIR/handsfree-mac`).
 
 ## Technical Architecture
 

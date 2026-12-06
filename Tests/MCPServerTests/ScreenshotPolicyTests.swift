@@ -46,4 +46,11 @@ struct ScreenshotPolicyTests {
         let properties = withCommonProperties(schema).objectValue?["properties"]?.objectValue
         #expect(properties?["includeScreenshot"] == custom)
     }
+
+    @Test func test_commonProperties_exposeVisibilityAndDelay() {
+        let properties = withCommonProperties(.object([:])).objectValue?["properties"]?.objectValue
+        #expect(properties?["includeScreenshot"] != nil)
+        #expect(properties?["onlyVisibleElements"] != nil)
+        #expect(properties?["delayAfterAction"] != nil)
+    }
 }

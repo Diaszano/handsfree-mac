@@ -9,6 +9,8 @@ https://github.com/user-attachments/assets/cd203171-bac6-4124-9a58-59947a25be07
 https://github.com/user-attachments/assets/f274560a-559f-4140-b133-c0b5c500a02d
 
 > **Migrating from `mcp-server-macos-use`?** The project was renamed. The server, binary, Homebrew formula and tool names changed: tools lost the `macos-use_` prefix and are now `handsfree_*` (e.g. `handsfree_click_and_traverse`). Update your MCP client configuration accordingly.
+>
+> Remove the old `mcp-server-macos-use` / `macos-use` entry too: with both active the client loads 18 tools and the server instructions twice.
 
 ## Installation
 
@@ -61,6 +63,55 @@ Or with an explicit path to a local build:
 }
 ```
 
+### Claude Code
+
+```bash
+claude mcp add --transport stdio handsfree -- handsfree-mac
+```
+
+To skip the approval prompt on every call, allow the server in `.claude/settings.json` with `"permissions": {"allow": ["mcp__handsfree"]}`.
+
+Each call writes its dump and screenshot under `$TMPDIR/handsfree-mac/`, outside your project, so reading them can prompt for approval. Set `HANDSFREE_OUTPUT_DIR` to a git-ignored folder inside the project and allow reading that folder (see the [permissions docs](https://code.claude.com/docs/en/permissions)):
+
+```bash
+claude mcp add --transport stdio --env HANDSFREE_OUTPUT_DIR=./.handsfree handsfree -- handsfree-mac
+```
+
+### Codex CLI
+
+```bash
+codex mcp add handsfree -- handsfree-mac
+```
+
+or in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.handsfree]
+command = "handsfree-mac"
+```
+
+Codex opens the screenshot with its own image tool, not `Read`. See the [Codex MCP docs](https://developers.openai.com/codex/mcp).
+
+### Antigravity (agy)
+
+Add the server to `~/.gemini/config/mcp_config.json` (or `.agents/mcp_config.json` in a workspace):
+
+```json
+{
+    "mcpServers": {
+        "handsfree": {
+            "command": "handsfree-mac"
+        }
+    }
+}
+```
+
+See the [Antigravity MCP docs](https://antigravity.google/docs/mcp). Hard-code environment values such as `HANDSFREE_OUTPUT_DIR` in the file; variables from your shell may not reach the server.
+
+### Environment variables
+
+- `HANDSFREE_OUTPUT_DIR`: where dumps and screenshots are written (default `$TMPDIR/handsfree-mac`). `~` is expanded. The folder is created owner-only (`0700`); a symlink or a folder owned by someone else is refused.
+
 ## Available tools
 
 Every tool returns a compact summary with the path to a text dump of the accessibility tree and a PNG screenshot of the target window. Search the dump with `grep` instead of loading it whole.
@@ -86,10 +137,7 @@ If the action completed but saving the tree fails, the response has `isError: tr
 **Common optional parameters** (accepted by every tool):
 
 - `includeScreenshot` (boolean): save a PNG of the target window. By default it is only saved by `handsfree_open_application_and_traverse` and when the call fails; pass `true` to always save one, `false` to never.
-- `traverseBefore`, `traverseAfter` (boolean): traverse the tree before/after the action (after defaults to true).
-- `showDiff` (boolean): return only what changed between traversals.
 - `onlyVisibleElements` (boolean): limit the traversal to visible elements.
-- `showAnimation`, `animationDuration`: visual feedback for actions.
 - `delayAfterAction` (number): delay in seconds after the action.
 
 Responses are saved under `$TMPDIR/handsfree-mac/` (mode `0700`, files older than one day are pruned at startup). Each line is one element: `[AXButton (button)] "Open" x:680 y:520 w:80 h:30 visible`.

@@ -108,11 +108,21 @@ func optionalPoint(from args: [String: Value]?) -> (x: Int, y: Int) {
     return (Int(x ?? 0), Int(y ?? 0))
 }
 
-/// Bring the target app to the front so input lands in it.
+/// Polls `condition` until it holds (checked before the first wait) or `timeout` seconds pass.
+func waitUntil(timeout: TimeInterval, pollNanoseconds: UInt64 = 20_000_000, _ condition: () -> Bool) async -> Bool {
+    let deadline = Date().addingTimeInterval(timeout)
+    while true {
+        if condition() { return true }
+        if Date() >= deadline { return false }
+        try? await Task.sleep(nanoseconds: pollNanoseconds)
+    }
+}
+
+/// Bring the target app to the front so input lands in it; returns as soon as it is active.
 func activateApp(pid: pid_t) async {
-    guard let runningApp = NSRunningApplication(processIdentifier: pid) else { return }
+    guard let runningApp = NSRunningApplication(processIdentifier: pid), !runningApp.isActive else { return }
     runningApp.activate(options: [])
-    try? await Task.sleep(nanoseconds: 200_000_000)  // 200ms for activation
+    _ = await waitUntil(timeout: 0.5) { runningApp.isActive }
 }
 
 // --- NEW Helper to parse modifier flags ---
@@ -563,52 +573,84 @@ func enrichResponseData(_ response: ResponseData, windowBounds: CGRect?, allWind
     )
 }
 
-/// Look up text for a container element (AXRow, AXCell) by:
-/// 1. Coordinate containment — find a text-bearing child within the element's bounds
-/// 2. List proximity — the traversal is depth-first, so children follow the parent;
-///    find the element in the flat list and check the next few entries for text.
-///    This handles off-screen elements whose children have no coordinates.
-func findTextForElement(_ element: ElementData, in traversal: ResponseData?) -> String? {
-    if let text = element.text, !text.isEmpty { return text }
-    guard let elements = traversal?.elements else { return nil }
+/// Grid cell of `value` for cells of `size` points, clamped so odd coordinates cannot overflow Int.
+func gridCell(_ value: Double, size: Double) -> Int {
+    guard value.isFinite else { return 0 }
+    return Int(max(-1e9, min(1e9, (value / size).rounded(.down))))
+}
 
-    // Strategy 1: coordinate containment (works for visible elements)
-    if let x = element.x, let y = element.y,
-        let w = element.width, let h = element.height
-    {
-        let bounds = CGRect(x: x, y: y, width: w, height: h)
-        for el in elements {
-            if let elText = el.text, !elText.isEmpty,
-                let elX = el.x, let elY = el.y,
-                bounds.contains(CGPoint(x: elX, y: elY))
-            {
-                return elText
-            }
+/// Text lookup for diff elements without scanning the whole traversal for each one.
+/// Same results as the original linear scans: containment picks the first text element (in traversal
+/// order) inside the frame; proximity picks the first same-role element within 2pt and reads the next entries.
+struct TextIndex {
+    private let elements: [ElementData]
+    private let texted: [(index: Int, x: Double, y: Double)]  // elements with text and a position, sorted by y
+    private let grid: [String: [Int]]  // role + 2pt cell -> ascending element indices
+
+    init(_ traversal: ResponseData?) {
+        elements = traversal?.elements ?? []
+        var texted: [(index: Int, x: Double, y: Double)] = []
+        var grid: [String: [Int]] = [:]
+        for (i, el) in elements.enumerated() {
+            guard let x = el.x, let y = el.y else { continue }
+            if let text = el.text, !text.isEmpty { texted.append((i, x, y)) }
+            grid[TextIndex.key(el.role, x, y), default: []].append(i)
         }
+        self.texted = texted.sorted { ($0.y, $0.index) < ($1.y, $1.index) }
+        self.grid = grid
     }
 
-    // Strategy 2: list proximity (works for off-screen elements)
-    // Use approximate coordinate matching (±2px) to handle floating-point differences
-    if let x = element.x, let y = element.y {
-        for (i, el) in elements.enumerated() {
-            if el.role == element.role,
-                let elX = el.x, let elY = el.y,
-                abs(elX - x) < 2, abs(elY - y) < 2
-            {
-                // Found the element — look at next few entries for text
-                for j in (i + 1)..<min(i + 6, elements.count) {
-                    if let text = elements[j].text, !text.isEmpty {
-                        return text
+    private static func key(_ role: String, _ x: Double, _ y: Double) -> String {
+        "\(role)|\(gridCell(x, size: 2))|\(gridCell(y, size: 2))"
+    }
+
+    func text(for element: ElementData) -> String? {
+        if let text = element.text, !text.isEmpty { return text }
+        if let x = element.x, let y = element.y, let w = element.width, let h = element.height {
+            let bounds = CGRect(x: x, y: y, width: w, height: h)
+            var low = 0
+            var high = texted.count
+            while low < high {  // first entry with y >= bounds.minY
+                let mid = (low + high) / 2
+                if texted[mid].y < bounds.minY { low = mid + 1 } else { high = mid }
+            }
+            var best: Int?
+            var k = low
+            while k < texted.count, texted[k].y <= bounds.maxY {
+                let candidate = texted[k]
+                if bounds.contains(CGPoint(x: candidate.x, y: candidate.y)), best == nil || candidate.index < best! {
+                    best = candidate.index
+                }
+                k += 1
+            }
+            if let best { return elements[best].text }
+        }
+        if let x = element.x, let y = element.y {
+            var first: Int?
+            for dx in -1...1 {
+                for dy in -1...1 {
+                    let cell = TextIndex.key(element.role, x + 2 * Double(dx), y + 2 * Double(dy))
+                    for i in grid[cell] ?? []
+                    where abs((elements[i].x ?? .infinity) - x) < 2 && abs((elements[i].y ?? .infinity) - y) < 2 {
+                        if first == nil || i < first! { first = i }
+                        break
                     }
-                    // Stop if we hit another row (left the subtree)
+                }
+            }
+            if let i = first {
+                for j in (i + 1)..<min(i + 6, elements.count) {
+                    if let text = elements[j].text, !text.isEmpty { return text }
                     if elements[j].role.contains("AXRow") && j > i + 1 { break }
                 }
-                break
             }
         }
+        return nil
     }
+}
 
-    return nil
+/// Text for a container element (AXRow, AXCell): see `TextIndex`. Build the index once when looking up many.
+func findTextForElement(_ element: ElementData, in traversal: ResponseData?) -> String? {
+    TextIndex(traversal).text(for: element)
 }
 
 /// Returns true if the role represents a scroll-bar component (noise in diffs).
@@ -643,27 +685,42 @@ struct TraversalChanges {
 /// lack a position, by equal text. Pure moves are not changes; only text changes become `modified`.
 func diffTraversals(before: ResponseData, after: ResponseData) -> TraversalChanges {
     let tolerance = 5.0
-    var afterByRole: [String: [Int]] = [:]
-    for (i, e) in after.elements.enumerated() { afterByRole[e.role, default: []].append(i) }
+    func cellKey(_ role: String, _ x: Double, _ y: Double) -> String {
+        "\(role)|\(gridCell(x, size: tolerance))|\(gridCell(y, size: tolerance))"
+    }
+    // Candidates per role+cell (positioned) or role+text (no position at all), as ascending indices
+    var positioned: [String: [Int]] = [:]
+    var positionless: [String: [Int]] = [:]
+    for (i, a) in after.elements.enumerated() {
+        if let x = a.x, let y = a.y {
+            positioned[cellKey(a.role, x, y), default: []].append(i)
+        } else if a.x == nil, a.y == nil, let text = a.text {
+            positionless["\(a.role)|\(text)", default: []].append(i)
+        }
+    }
     var matched = Set<Int>()
     var changes = TraversalChanges()
 
     for b in before.elements {
         var best: Int?
-        var bestDistance = Double.greatestFiniteMagnitude
-        for i in afterByRole[b.role] ?? [] where !matched.contains(i) {
-            let a = after.elements[i]
-            if let bx = b.x, let by = b.y, let ax = a.x, let ay = a.y {
-                let distance = (bx - ax) * (bx - ax) + (by - ay) * (by - ay)
-                if distance <= tolerance * tolerance && distance < bestDistance {
-                    best = i
-                    bestDistance = distance
+        if let bx = b.x, let by = b.y {
+            var bestDistance = Double.greatestFiniteMagnitude
+            for dx in -1...1 {
+                for dy in -1...1 {
+                    let key = cellKey(b.role, bx + tolerance * Double(dx), by + tolerance * Double(dy))
+                    for i in positioned[key] ?? [] where !matched.contains(i) {
+                        let a = after.elements[i]
+                        let distance = (bx - (a.x ?? 0)) * (bx - (a.x ?? 0)) + (by - (a.y ?? 0)) * (by - (a.y ?? 0))
+                        guard distance <= tolerance * tolerance else { continue }
+                        if distance < bestDistance || (distance == bestDistance && i < (best ?? Int.max)) {
+                            best = i
+                            bestDistance = distance
+                        }
+                    }
                 }
-            } else if b.x == nil, b.y == nil, a.x == nil, a.y == nil, best == nil,
-                let bt = b.text, let at = a.text, bt == at
-            {
-                best = i
             }
+        } else if b.x == nil, b.y == nil, let text = b.text {
+            best = positionless["\(b.role)|\(text)"]?.first { !matched.contains($0) }
         }
         guard let match = best else {
             changes.removed.append(b)
@@ -719,6 +776,8 @@ func buildToolResponse(_ result: ActionResult, hasDiff: Bool) -> ToolResponse {
 
     if hasDiff, let beforeTraversal = result.traversalBefore, let afterTraversal = result.traversalAfter {
         let rawDiff = diffTraversals(before: beforeTraversal, after: afterTraversal)
+        let afterText = TextIndex(afterTraversal)
+        let beforeText = TextIndex(beforeTraversal)
 
         // Filter noise, strip coordinates, add in_viewport, resolve text
         let filteredAdded = rawDiff.added
@@ -730,7 +789,7 @@ func buildToolResponse(_ result: ActionResult, hasDiff: Bool) -> ToolResponse {
                 } else {
                     inViewport = nil
                 }
-                let text = findTextForElement(element, in: result.traversalAfter)
+                let text = afterText.text(for: element)
                 return DiffElementData(
                     role: element.role, text: text, in_viewport: inViewport,
                     x: element.x, y: element.y, width: element.width, height: element.height)
@@ -740,7 +799,7 @@ func buildToolResponse(_ result: ActionResult, hasDiff: Bool) -> ToolResponse {
         let filteredRemoved = rawDiff.removed
             .filter { !isScrollBarNoise($0.role) }
             .map { element -> DiffElementData in
-                let text = findTextForElement(element, in: result.traversalBefore)
+                let text = beforeText.text(for: element)
                 return DiffElementData(
                     role: element.role, text: text, in_viewport: nil,
                     x: element.x, y: element.y, width: element.width, height: element.height)
@@ -772,13 +831,13 @@ func buildToolResponse(_ result: ActionResult, hasDiff: Bool) -> ToolResponse {
                 afterVP = nil
             }
 
-            let beforeText = findTextForElement(mod.before, in: result.traversalBefore)
-            let afterText = findTextForElement(mod.after, in: result.traversalAfter)
+            let beforeElementText = beforeText.text(for: mod.before)
+            let afterElementText = afterText.text(for: mod.after)
 
             filteredModified.append(
                 DiffModifiedElement(
-                    before: DiffElementData(role: mod.before.role, text: beforeText, in_viewport: beforeVP),
-                    after: DiffElementData(role: mod.after.role, text: afterText, in_viewport: afterVP),
+                    before: DiffElementData(role: mod.before.role, text: beforeElementText, in_viewport: beforeVP),
+                    after: DiffElementData(role: mod.after.role, text: afterElementText, in_viewport: afterVP),
                     changes: diffChanges
                 ))
         }
@@ -794,6 +853,28 @@ func buildToolResponse(_ result: ActionResult, hasDiff: Bool) -> ToolResponse {
     }
 
     return response
+}
+
+/// Options for the chained type/press steps of a composed call: no traversal, but the caller's delay applies.
+func composedStepOptions(from options: ActionOptions) -> ActionOptions {
+    var step = ActionOptions(showAnimation: false)
+    step.pidForTraversal = options.pidForTraversal
+    step.delayAfterAction = options.delayAfterAction
+    return step
+}
+
+/// Options for the final traversal of a composed call; it must see the same elements as the before-state.
+func composedFinalOptions(from options: ActionOptions) -> ActionOptions {
+    var final = ActionOptions(
+        traverseAfter: true, onlyVisibleElements: options.onlyVisibleElements, showAnimation: false)
+    final.pidForTraversal = options.pidForTraversal
+    return final
+}
+
+/// The traversal taken to find an `element` is a valid before-state only if nothing scrolled. A scroll that
+/// failed returns the raw point unchanged, so a point outside every window also counts as "may have scrolled".
+func searchTraversalStillValid(rawPoint: CGPoint, adjustedPoint: CGPoint, windows: [CGRect]) -> Bool {
+    adjustedPoint == rawPoint && isPointInAnyWindow(rawPoint, windows: windows)
 }
 
 /// Combine composed-mode results: before-state from the primary action, after-state from the
@@ -870,13 +951,9 @@ func buildCompactSummary(
             let modified = toolResponse.diff?.modified.count ?? 0
             elementCount = added + removed + modified
         }
-        lines.append("file_size: \(fileSize) bytes (\(elementCount) elements)")
+        lines.append("elements: \(elementCount)")
         inline = inlineContent(fileText)
-        if inline.isEmpty {
-            lines.append("hint: grep -n 'AXButton' \(filepath)  # search by role or text")
-        } else {
-            lines.append(contentsOf: inline)
-        }
+        lines.append(contentsOf: inline)
     }
     if let writeError = writeError { lines.append("file_error: \(writeError)") }
     if let screenshotPath = screenshotPath {
@@ -1209,7 +1286,17 @@ func buildFlatTextResponse(_ toolResponse: ToolResponse) -> String {
 // --- Response Output Directory ---
 
 /// Per-user temp dir (/var/folders/..., not shared /tmp) so other local users can't read screen contents.
-let responseOutputDir = (NSTemporaryDirectory() as NSString).appendingPathComponent("handsfree-mac")
+let responseOutputDir = resolveOutputDir(environment: ProcessInfo.processInfo.environment)
+
+/// `HANDSFREE_OUTPUT_DIR` (with `~` expanded) when set and non-empty, otherwise the per-user temp dir.
+/// `prepareOutputDirectory` still enforces owner-only permissions on whatever this returns.
+func resolveOutputDir(environment: [String: String]) -> String {
+    if let custom = environment["HANDSFREE_OUTPUT_DIR"], !custom.isEmpty {
+        // fileURLWithPath resolves a relative path against the working directory, so reported file paths are absolute
+        return URL(fileURLWithPath: (custom as NSString).expandingTildeInPath).standardizedFileURL.path
+    }
+    return (NSTemporaryDirectory() as NSString).appendingPathComponent("handsfree-mac")
+}
 
 /// Create the output dir as owner-only (0700). Refuses a file, a symlink, or a dir owned by someone else.
 func prepareOutputDirectory(_ path: String) throws {
@@ -1226,12 +1313,18 @@ func prepareOutputDirectory(_ path: String) throws {
     try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path)
 }
 
+/// True for names produced by the response writer: digits, underscore, tool name, `.txt` or `.png`.
+func isResponseFileName(_ name: String) -> Bool {
+    name.range(of: #"^\d+_.+\.(txt|png)$"#, options: .regularExpression) != nil
+}
+
 /// Delete response .txt/.png files older than `age` seconds.
 func pruneResponseFiles(in dir: String, olderThan age: TimeInterval, now: Date = Date()) {
     let fm = FileManager.default
     guard let names = try? fm.contentsOfDirectory(atPath: dir) else { return }
     let cutoff = now.addingTimeInterval(-age)
-    for name in names where name.hasSuffix(".txt") || name.hasSuffix(".png") {
+    // Only files this server wrote ("<epoch ms>_<tool>.txt|png"): HANDSFREE_OUTPUT_DIR may be a folder with user files
+    for name in names where isResponseFileName(name) {
         let path = (dir as NSString).appendingPathComponent(name)
         if let modified = try? fm.attributesOfItem(atPath: path)[.modificationDate] as? Date, modified < cutoff {
             try? fm.removeItem(atPath: path)
@@ -1533,24 +1626,6 @@ let serverInstructions = """
     Clicking: pass x, y, w, h from the dump unchanged (the tool clicks the center), or use `element` to match by text. Never derive coordinates from the screenshot: its pixels are not screen coordinates.
     """
 
-/// Properties every tool accepts, appended to each tool's own schema.
-let commonToolProperties: [String: Value] = [
-    "includeScreenshot": .object([
-        "type": .string("boolean"),
-        "description": .string(
-            "Optional. Save a PNG of the target window. Default: only on open_application and on errors."),
-    ])
-]
-
-/// `schema` plus `commonToolProperties`; a property the schema already defines wins.
-func withCommonProperties(_ schema: Value) -> Value {
-    guard var root = schema.objectValue else { return schema }
-    var properties = root["properties"]?.objectValue ?? [:]
-    for (key, value) in commonToolProperties where properties[key] == nil { properties[key] = value }
-    root["properties"] = .object(properties)
-    return .object(root)
-}
-
 /// Screenshots cost tokens to view and a subprocess to take, so they are opt-in except where they help most.
 func shouldCaptureScreenshot(toolName: String, requested: Bool?, isError: Bool) -> Bool {
     requested ?? (isError || toolName == "handsfree_open_application_and_traverse")
@@ -1560,336 +1635,6 @@ func shouldCaptureScreenshot(toolName: String, requested: Bool?, isError: Bool) 
 func setupAndStartServer() async throws -> Server {
     fputs("log: setupAndStartServer: entering function.\n", stderr)
 
-    // --- Define Schemas and Tools for Simplified Actions ---
-    // (Schemas remain the same as they define the MCP interface)
-    let openAppSchema: Value = .object([
-        "type": .string("object"),
-        "properties": .object([
-            "identifier": .object([
-                "type": .string("string"), "description": .string("REQUIRED. App name, path, or bundle ID."),
-            ])
-        ]),
-        "required": .array([.string("identifier")]),
-    ])
-    let openAppTool = Tool(
-        name: "handsfree_open_application_and_traverse",
-        description:
-            "Opens/activates an application and then traverses its accessibility tree. Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
-        inputSchema: withCommonProperties(openAppSchema)
-    )
-
-    let clickSchema: Value = .object([
-        "type": .string("object"),
-        "properties": .object([
-            "pid": .object([
-                "type": .string("integer"), "description": .string("REQUIRED. PID of the target application window."),
-            ]),
-            "x": .object([
-                "type": .string("number"),
-                "description": .string(
-                    "X coordinate for the click (top-left of element). Required unless 'element' is provided."),
-            ]),
-            "y": .object([
-                "type": .string("number"),
-                "description": .string(
-                    "Y coordinate for the click (top-left of element). Required unless 'element' is provided."),
-            ]),
-            "width": .object([
-                "type": .string("number"),
-                "description": .string(
-                    "Optional. Element width from traversal. When provided with height, click lands at center (x+width/2, y+height/2)."
-                ),
-            ]),
-            "height": .object([
-                "type": .string("number"),
-                "description": .string(
-                    "Optional. Element height from traversal. When provided with width, click lands at center (x+width/2, y+height/2)."
-                ),
-            ]),
-            "element": .object([
-                "type": .string("string"),
-                "description": .string(
-                    "Optional. Case-insensitive partial text match to find and click an element (e.g. \"Open\", \"Submit\"). Searches visible elements in the accessibility tree. First match is clicked. Alternative to x/y coordinates."
-                ),
-            ]),
-            "role": .object([
-                "type": .string("string"),
-                "description": .string(
-                    "Optional. Filter element search by accessibility role. Common roles: AXButton, AXLink, AXTextField, AXTextArea, AXCheckBox, AXRadioButton, AXPopUpButton, AXComboBox, AXSlider, AXMenuItem, AXMenuButton, AXTab, AXStaticText, AXImage, AXGroup, AXCell, AXRow."
-                ),
-            ]),
-            "requireUniqueMatch": .object(["type": .string("boolean")]),
-            "doubleClick": .object([
-                "type": .string("boolean"),
-                "description": .string("Optional. If true, performs a double-click instead of a single click."),
-            ]),
-            "rightClick": .object([
-                "type": .string("boolean"),
-                "description": .string(
-                    "Optional. If true, performs a right-click (context menu) instead of a left click."),
-            ]),
-            "text": .object([
-                "type": .string("string"),
-                "description": .string(
-                    "Optional. Text to type into the field after clicking. Combines click+type into one tool call."),
-            ]),
-            "pressKey": .object([
-                "type": .string("string"),
-                "description": .string(
-                    "Optional. Key name to press after clicking (and typing, if 'text' is also provided). E.g. 'Return', 'Tab', 'Escape'. Combines click+type+press into one tool call."
-                ),
-            ]),
-            "pressKeyModifiers": .object([
-                "type": .string("array"),
-                "description": .string(
-                    "Optional. Modifier keys to hold when pressing 'pressKey' (e.g., ['Command', 'Shift']). Valid: CapsLock, Shift, Control, Option, Command, Function, NumericPad, Help."
-                ),
-                "items": .object(["type": .string("string")]),
-            ]),
-        ]),
-        "required": .array([.string("pid")]),
-    ])
-    let clickTool = Tool(
-        name: "handsfree_click_and_traverse",
-        description:
-            "Simulates a click, then optionally types text and/or presses a key — all in ONE tool call. Prefer this over separate click → type → press sequences. Example: click a message field, type a message, and press Return to send — all in one call. Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
-        inputSchema: withCommonProperties(clickSchema)
-    )
-
-    let typeSchema: Value = .object([
-        "type": .string("object"),
-        "properties": .object([
-            "pid": .object([
-                "type": .string("integer"), "description": .string("REQUIRED. PID of the target application window."),
-            ]),
-            "text": .object(["type": .string("string"), "description": .string("REQUIRED. Text to type.")]),
-            "pressKey": .object([
-                "type": .string("string"),
-                "description": .string(
-                    "Optional. Key name to press after typing. E.g. 'Return', 'Tab', 'Escape'. Combines type+press into one tool call."
-                ),
-            ]),
-            "pressKeyModifiers": .object([
-                "type": .string("array"),
-                "description": .string(
-                    "Optional. Modifier keys to hold when pressing 'pressKey' (e.g., ['Command', 'Shift']). Valid: CapsLock, Shift, Control, Option, Command, Function, NumericPad, Help."
-                ),
-                "items": .object(["type": .string("string")]),
-            ]),
-        ]),
-        "required": .array([.string("pid"), .string("text")]),
-    ])
-    let typeTool = Tool(
-        name: "handsfree_type_and_traverse",
-        description:
-            "Simulates typing text into the app specified by PID, then traverses its accessibility tree. Optionally presses a key after typing — all in one tool call. Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
-        inputSchema: withCommonProperties(typeSchema)
-    )
-
-    let refreshSchema: Value = .object([
-        "type": .string("object"),
-        "properties": .object([
-            "pid": .object([
-                "type": .string("integer"), "description": .string("REQUIRED. PID of the application to traverse."),
-            ])
-            // Add optional options here if needed later
-        ]),
-        "required": .array([.string("pid")]),
-    ])
-    let refreshTool = Tool(
-        name: "handsfree_refresh_traversal",
-        description:
-            "Traverses the accessibility tree of the application specified by PID. Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
-        inputSchema: withCommonProperties(refreshSchema)
-    )
-
-    // *** NEW: Schema and Tool for Press Key ***
-    let pressKeySchema: Value = .object([
-        "type": .string("object"),
-        "properties": .object([
-            "pid": .object([
-                "type": .string("integer"), "description": .string("REQUIRED. PID of the target application window."),
-            ]),
-            "keyName": .object([
-                "type": .string("string"),
-                "description": .string(
-                    "REQUIRED. Name of the key to press (e.g., 'Return', 'Enter', 'Escape', 'Tab', 'up', 'down', 'left', 'right', 'PageUp', 'PageDown', 'Home', 'End', 'Delete', 'a', 'B'). Case-insensitive for special keys."
-                ),
-            ]),
-            "modifierFlags": .object([  // Optional array of strings
-                "type": .string("array"),
-                "description": .string(
-                    "OPTIONAL. Modifier keys to hold (e.g., ['Command', 'Shift']). Valid: CapsLock, Shift, Control, Option, Command, Function, NumericPad, Help."
-                ),
-                "items": .object(["type": .string("string")]),  // Items in the array must be strings
-            ]),
-            // Add optional ActionOptions overrides here if needed later
-        ]),
-        "required": .array([.string("pid"), .string("keyName")]),
-    ])
-    let pressKeyTool = Tool(
-        name: "handsfree_press_key_and_traverse",
-        description:
-            "Simulates pressing a specific key (like Return, Enter, Escape, Tab, Arrow Keys, regular characters) with optional modifiers, then traverses the accessibility tree. Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
-        inputSchema: withCommonProperties(pressKeySchema)
-    )
-
-    // *** NEW: Schema and Tool for Scroll Wheel ***
-    let scrollSchema: Value = .object([
-        "type": .string("object"),
-        "properties": .object([
-            "pid": .object([
-                "type": .string("integer"), "description": .string("REQUIRED. PID of the target application window."),
-            ]),
-            "x": .object([
-                "type": .string("number"), "description": .string("REQUIRED. X coordinate for the scroll location."),
-            ]),
-            "y": .object([
-                "type": .string("number"), "description": .string("REQUIRED. Y coordinate for the scroll location."),
-            ]),
-            "deltaY": .object([
-                "type": .string("integer"),
-                "description": .string(
-                    "REQUIRED. Vertical scroll amount in lines. Negative = scroll up (reveal content above), positive = scroll down (reveal content below)."
-                ),
-            ]),
-            "deltaX": .object([
-                "type": .string("integer"),
-                "description": .string(
-                    "Optional. Horizontal scroll amount in lines. Negative = scroll left, positive = scroll right. Defaults to 0."
-                ),
-            ]),
-        ]),
-        "required": .array([.string("pid"), .string("x"), .string("y"), .string("deltaY")]),
-    ])
-    let scrollTool = Tool(
-        name: "handsfree_scroll_and_traverse",
-        description:
-            "Simulates a scroll wheel event at the given coordinates within the app specified by PID, then traverses its accessibility tree. Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
-        inputSchema: withCommonProperties(scrollSchema)
-    )
-
-    let setValueSchema: Value = .object([
-        "type": .string("object"),
-        "properties": .object([
-            "pid": .object([
-                "type": .string("integer"), "description": .string("REQUIRED. PID of the target application window."),
-            ]),
-            "x": .object([
-                "type": .string("number"),
-                "description": .string("REQUIRED. X coordinate (top-left of element from traversal)."),
-            ]),
-            "y": .object([
-                "type": .string("number"),
-                "description": .string("REQUIRED. Y coordinate (top-left of element from traversal)."),
-            ]),
-            "width": .object([
-                "type": .string("number"),
-                "description": .string(
-                    "Optional. Element width from traversal. When provided with height, hit-tests at center (x+width/2, y+height/2)."
-                ),
-            ]),
-            "height": .object([
-                "type": .string("number"),
-                "description": .string(
-                    "Optional. Element height from traversal. When provided with width, hit-tests at center (x+width/2, y+height/2)."
-                ),
-            ]),
-            "value": .object([
-                "type": .string("string"),
-                "description": .string("REQUIRED. New string to write into the element via kAXValueAttribute."),
-            ]),
-        ]),
-        "required": .array([.string("pid"), .string("x"), .string("y"), .string("value")]),
-    ])
-    let setValueTool = Tool(
-        name: "handsfree_set_value_and_traverse",
-        description:
-            "Writes a string into the AX element under (x,y) via kAXValueAttribute. Bypasses the input event tap entirely. Use when typing fails (Catalyst right-pane fields, sandboxed/secure-input contexts). Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
-        inputSchema: withCommonProperties(setValueSchema)
-    )
-
-    let pressAXSchema: Value = .object([
-        "type": .string("object"),
-        "properties": .object([
-            "pid": .object([
-                "type": .string("integer"), "description": .string("REQUIRED. PID of the target application window."),
-            ]),
-            "x": .object([
-                "type": .string("number"),
-                "description": .string("REQUIRED. X coordinate (top-left of element from traversal)."),
-            ]),
-            "y": .object([
-                "type": .string("number"),
-                "description": .string("REQUIRED. Y coordinate (top-left of element from traversal)."),
-            ]),
-            "width": .object([
-                "type": .string("number"),
-                "description": .string(
-                    "Optional. Element width from traversal. When provided with height, hit-tests at center (x+width/2, y+height/2)."
-                ),
-            ]),
-            "height": .object([
-                "type": .string("number"),
-                "description": .string(
-                    "Optional. Element height from traversal. When provided with width, hit-tests at center (x+width/2, y+height/2)."
-                ),
-            ]),
-        ]),
-        "required": .array([.string("pid"), .string("x"), .string("y")]),
-    ])
-    let pressAXTool = Tool(
-        name: "handsfree_press_ax_and_traverse",
-        description:
-            "Performs kAXPressAction on the AX element under (x,y). Use when a synthetic mouse click is dropped (Catalyst right-pane buttons, sandboxed apps). Often the only path that actuates buttons in those apps. Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
-        inputSchema: withCommonProperties(pressAXSchema)
-    )
-
-    let setSelectedSchema: Value = .object([
-        "type": .string("object"),
-        "properties": .object([
-            "pid": .object([
-                "type": .string("integer"), "description": .string("REQUIRED. PID of the target application window."),
-            ]),
-            "x": .object([
-                "type": .string("number"),
-                "description": .string("REQUIRED. X coordinate (top-left of element from traversal)."),
-            ]),
-            "y": .object([
-                "type": .string("number"),
-                "description": .string("REQUIRED. Y coordinate (top-left of element from traversal)."),
-            ]),
-            "width": .object([
-                "type": .string("number"),
-                "description": .string(
-                    "Optional. Element width from traversal. When provided with height, hit-tests at center (x+width/2, y+height/2)."
-                ),
-            ]),
-            "height": .object([
-                "type": .string("number"),
-                "description": .string(
-                    "Optional. Element height from traversal. When provided with width, hit-tests at center (x+width/2, y+height/2)."
-                ),
-            ]),
-            "selected": .object([
-                "type": .string("boolean"),
-                "description": .string("Optional. True (default) to select, false to deselect."),
-            ]),
-        ]),
-        "required": .array([.string("pid"), .string("x"), .string("y")]),
-    ])
-    let setSelectedTool = Tool(
-        name: "handsfree_set_selected_and_traverse",
-        description:
-            "Sets kAXSelectedAttribute on the AX element under (x,y). Right primitive for Catalyst table rows, sidebar list entries, outline rows, and other selection-bearing controls that expose AXSelected but no AXPress action (where regular click is dropped and press_ax errors with kAXErrorActionUnsupported). Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
-        inputSchema: withCommonProperties(setSelectedSchema)
-    )
-
-    // --- Aggregate list of tools ---
-    let allTools = [
-        openAppTool, clickTool, typeTool, pressKeyTool, scrollTool, setValueTool, pressAXTool, setSelectedTool,
-        refreshTool,
-    ]
     fputs("log: setupAndStartServer: defined \(allTools.count) tools: \(allTools.map { $0.name })\n", stderr)
 
     let server = Server(
@@ -1998,6 +1743,9 @@ func setupAndStartServer() async throws -> Server {
             // Extra actions to perform after the primary action (type, press) before the final traversal
             var additionalActions: [InputAction] = []
 
+            // Traversal taken to find a clicked `element`; reused as the diff's before-state
+            var searchTraversal: ResponseData?
+
             switch params.name {
             case openAppTool.name:
                 let identifier = try getRequiredString(from: params.arguments, key: "identifier")
@@ -2021,8 +1769,10 @@ func setupAndStartServer() async throws -> Server {
                         "log: click_and_traverse: searching for element '\(elementSearch)' (role: \(roleFilter ?? "any"))\n",
                         stderr)
                     let traversal: ResponseData = try await Task { @MainActor in
-                        return try traverseAccessibilityTree(pid: reqPid)
+                        return try traverseAccessibilityTree(
+                            pid: reqPid, onlyVisibleElements: options.onlyVisibleElements)
                     }.value
+                    searchTraversal = traversal
                     let windowBounds = getWindowBoundsFromTraversal(traversal) ?? getWindowBoundsFromAPI(pid: reqPid)
                     let allBounds = getAllWindowBoundsFromTraversal(traversal)
                     let enriched = enrichResponseData(traversal, windowBounds: windowBounds, allWindowBounds: allBounds)
@@ -2224,6 +1974,12 @@ func setupAndStartServer() async throws -> Server {
                 try InputGuard.shared.throwIfCancelled()
                 if let point = clickPoint {
                     let adjusted = await scrollIntoViewIfNeeded(pid: pid, point: point)
+                    // Scrolling changes the tree: the search traversal is no longer the true before-state
+                    if !searchTraversalStillValid(
+                        rawPoint: point, adjustedPoint: adjusted, windows: getAllWindowBoundsFromAPI(pid: pid))
+                    {
+                        searchTraversal = nil
+                    }
                     try InputGuard.shared.throwIfCancelled()
                     lastClickPoint = adjusted
                     if clickDouble {
@@ -2240,7 +1996,8 @@ func setupAndStartServer() async throws -> Server {
             let isInputAction = hasDiff
 
             // --- Execute the Action using MacosUseSDK ---
-            let actionResult: ActionResult
+            if searchTraversal != nil { options.traverseBefore = false }
+            var actionResult: ActionResult
             if additionalActions.isEmpty {
                 // Normal single-action path
                 actionResult = await Task { @MainActor in
@@ -2269,8 +2026,7 @@ func setupAndStartServer() async throws -> Server {
                 if isDisruptive { try InputGuard.shared.throwIfCancelled() }
 
                 // Step 2: Additional actions (type, press) — no traversal, just input
-                var minOpts = ActionOptions(showAnimation: false)
-                minOpts.pidForTraversal = options.pidForTraversal
+                let minOpts = composedStepOptions(from: options)
                 var additionalResults: [ActionResult] = []
                 for additionalAction in additionalActions {
                     if primaryResult.primaryActionError != nil || additionalResults.last?.primaryActionError != nil {
@@ -2291,8 +2047,7 @@ func setupAndStartServer() async throws -> Server {
                 if isDisruptive { try InputGuard.shared.throwIfCancelled() }
 
                 // Step 3: Final traversal to capture the after state
-                var finalOpts = ActionOptions(traverseAfter: true, showAnimation: false)
-                finalOpts.pidForTraversal = options.pidForTraversal
+                let finalOpts = composedFinalOptions(from: options)
                 let finalResult = await Task { @MainActor in
                     return await performAction(action: .traverseOnly, optionsInput: finalOpts)
                 }.value
@@ -2302,6 +2057,7 @@ func setupAndStartServer() async throws -> Server {
                 actionResult = mergeComposedResults(
                     primary: primaryResult, additional: additionalResults, final: finalResult)
             }
+            if let before = searchTraversal { actionResult.traversalBefore = before }
 
             // --- Disengage input guard and check for late cancellation ---
             if isDisruptive {

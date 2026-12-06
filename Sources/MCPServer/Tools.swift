@@ -1,0 +1,180 @@
+import MCP
+
+// Tool definitions. Behavior shared by every tool (how to read the dump, screenshots, chaining) lives in
+// `serverInstructions`, so descriptions here only say what the tool does and when to prefer it.
+
+/// Properties every tool accepts, appended to each tool's own schema.
+let commonToolProperties: [String: Value] = [
+    "includeScreenshot": property("boolean", "Save a PNG of the window (default: only on open and on errors)."),
+    "onlyVisibleElements": property("boolean", "Traverse only on-screen elements: faster, smaller dump."),
+    "delayAfterAction": property("number", "Seconds to wait after the action (default 0.2)."),
+]
+
+/// `schema` plus `commonToolProperties`; a property the schema already defines wins.
+func withCommonProperties(_ schema: Value) -> Value {
+    guard var root = schema.objectValue else { return schema }
+    var properties = root["properties"]?.objectValue ?? [:]
+    for (key, value) in commonToolProperties where properties[key] == nil { properties[key] = value }
+    root["properties"] = .object(properties)
+    return .object(root)
+}
+
+private func property(_ type: String, _ description: String) -> Value {
+    .object(["type": .string(type), "description": .string(description)])
+}
+
+private func schema(_ properties: [String: Value], required: [String]) -> Value {
+    .object([
+        "type": .string("object"), "properties": .object(properties), "required": .array(required.map { .string($0) }),
+    ])
+}
+
+private let pidProperty = property("integer", "PID of the target app.")
+
+/// x/y/width/height; `verb` says what the tool does at the element center when width and height are given.
+private func pointProperties(_ verb: String, xyNote: String = "Top-left of the element, from the dump.") -> [String:
+    Value]
+{
+    [
+        "x": property("number", xyNote),
+        "y": property("number", xyNote),
+        "width": property("number", "Optional. With height, \(verb) the center (x+width/2, y+height/2)."),
+        "height": property("number", "Optional. With width, \(verb) the center (x+width/2, y+height/2)."),
+    ]
+}
+
+private func modifiersProperty(_ when: String) -> Value {
+    .object([
+        "type": .string("array"),
+        "description": .string(
+            "Optional. Modifiers held \(when). Valid: CapsLock, Shift, Control, Option, Command, Function, NumericPad, Help."
+        ),
+        "items": .object(["type": .string("string")]),
+    ])
+}
+
+let openAppTool = Tool(
+    name: "handsfree_open_application_and_traverse",
+    description: "Opens or activates an app, then traverses its accessibility tree.",
+    inputSchema: withCommonProperties(
+        schema(["identifier": property("string", "App name, path or bundle ID.")], required: ["identifier"]))
+)
+
+let clickTool = Tool(
+    name: "handsfree_click_and_traverse",
+    description:
+        "Clicks (by x/y or by `element` text), then optionally types `text` and presses `pressKey`, all in one call. Prefer one chained call over separate click, type and press calls.",
+    inputSchema: withCommonProperties(
+        schema(
+            ["pid": pidProperty]
+                .merging(
+                    pointProperties(
+                        "the click lands on", xyNote: "Top-left from the dump. Required unless `element` is given.")
+                ) { a, _ in a }
+                .merging([
+                    "element": property(
+                        "string",
+                        "Optional. Case-insensitive partial text of the element to click (e.g. \"Submit\"). Searches the on-screen accessibility tree; the first match is clicked. Alternative to x/y."
+                    ),
+                    "requireUniqueMatch": property(
+                        "boolean",
+                        "Optional. With `element`, fail instead of clicking when several elements match; the error lists the candidates."
+                    ),
+                    "role": property(
+                        "string",
+                        "Optional. Restrict the `element` search to a role, e.g. AXButton, AXLink, AXTextField."),
+                    "doubleClick": property("boolean", "Optional. Double-click instead of a single click."),
+                    "rightClick": property("boolean", "Optional. Right-click (context menu) instead of a left click."),
+                    "text": property("string", "Optional. Text to type after the click."),
+                    "pressKey": property(
+                        "string", "Optional. Key to press after the click and `text`, e.g. Return, Tab, Escape."),
+                    "pressKeyModifiers": modifiersProperty("while pressing `pressKey`"),
+                ]) { a, _ in a },
+            required: ["pid"]))
+)
+
+let typeTool = Tool(
+    name: "handsfree_type_and_traverse",
+    description: "Types text into the target app, optionally followed by `pressKey`.",
+    inputSchema: withCommonProperties(
+        schema(
+            [
+                "pid": pidProperty,
+                "text": property("string", "Text to type."),
+                "pressKey": property("string", "Optional. Key to press after typing, e.g. Return, Tab, Escape."),
+                "pressKeyModifiers": modifiersProperty("while pressing `pressKey`"),
+            ], required: ["pid", "text"]))
+)
+
+let pressKeyTool = Tool(
+    name: "handsfree_press_key_and_traverse",
+    description: "Presses a key (Return, Escape, Tab, arrows, PageUp, Delete, characters) with optional modifiers.",
+    inputSchema: withCommonProperties(
+        schema(
+            [
+                "pid": pidProperty,
+                "keyName": property(
+                    "string",
+                    "Key to press, e.g. Return, Escape, Tab, up, down, left, right, PageUp, PageDown, Home, End, Delete, a, B. Special keys are case-insensitive."
+                ),
+                "modifierFlags": modifiersProperty("during the key press"),
+            ], required: ["pid", "keyName"]))
+)
+
+let scrollTool = Tool(
+    name: "handsfree_scroll_and_traverse",
+    description: "Scrolls with the mouse wheel at x/y.",
+    inputSchema: withCommonProperties(
+        schema(
+            [
+                "pid": pidProperty,
+                "x": property("number", "X of the scroll location."),
+                "y": property("number", "Y of the scroll location."),
+                "deltaY": property(
+                    "integer", "Vertical lines. Negative scrolls up (reveals content above), positive scrolls down."),
+                "deltaX": property("integer", "Optional. Horizontal lines. Negative scrolls left. Default 0."),
+            ], required: ["pid", "x", "y", "deltaY"]))
+)
+
+let setValueTool = Tool(
+    name: "handsfree_set_value_and_traverse",
+    description:
+        "Writes a string into the AX element under x/y via kAXValueAttribute, bypassing the input event tap. Use when typing fails (Catalyst right-pane fields, secure-input contexts).",
+    inputSchema: withCommonProperties(
+        schema(
+            ["pid": pidProperty, "value": property("string", "String to write into the element.")]
+                .merging(pointProperties("the hit-test uses")) { a, _ in a },
+            required: ["pid", "x", "y", "value"]))
+)
+
+let pressAXTool = Tool(
+    name: "handsfree_press_ax_and_traverse",
+    description:
+        "Performs kAXPressAction on the AX element under x/y. Use when a synthetic click is dropped (Catalyst right-pane buttons, sandboxed apps); often the only way to actuate buttons there.",
+    inputSchema: withCommonProperties(
+        schema(
+            ["pid": pidProperty].merging(pointProperties("the hit-test uses")) { a, _ in a },
+            required: ["pid", "x", "y"]))
+)
+
+let setSelectedTool = Tool(
+    name: "handsfree_set_selected_and_traverse",
+    description:
+        "Sets kAXSelectedAttribute on the AX element under x/y. For table rows, sidebar and outline entries that expose AXSelected but no AXPress action (where a click is dropped and press_ax fails with kAXErrorActionUnsupported).",
+    inputSchema: withCommonProperties(
+        schema(
+            ["pid": pidProperty, "selected": property("boolean", "Optional. true (default) selects, false deselects.")]
+                .merging(pointProperties("the hit-test uses")) { a, _ in a },
+            required: ["pid", "x", "y"]))
+)
+
+let refreshTool = Tool(
+    name: "handsfree_refresh_traversal",
+    description: "Traverses the app's accessibility tree without acting.",
+    inputSchema: withCommonProperties(schema(["pid": pidProperty], required: ["pid"]))
+)
+
+let allTools = [
+    openAppTool, clickTool, typeTool, pressKeyTool, scrollTool, setValueTool, pressAXTool, setSelectedTool,
+    refreshTool,
+]

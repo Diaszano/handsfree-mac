@@ -16,13 +16,13 @@ struct OutputDirectoryTests {
         defer { try? fm.removeItem(atPath: dir) }
         let now = Date()
         let old = now.addingTimeInterval(-2 * 86_400)
-        for (name, date) in [("old.txt", old), ("old.png", old), ("new.txt", now), ("keep.json", old)] {
+        for (name, date) in [("1_old.txt", old), ("2_old.png", old), ("3_new.txt", now), ("keep.json", old)] {
             let path = (dir as NSString).appendingPathComponent(name)
             fm.createFile(atPath: path, contents: Data())
             try fm.setAttributes([.modificationDate: date], ofItemAtPath: path)
         }
         pruneResponseFiles(in: dir, olderThan: 86_400, now: now)
-        #expect(Set(try fm.contentsOfDirectory(atPath: dir)) == ["new.txt", "keep.json"])
+        #expect(Set(try fm.contentsOfDirectory(atPath: dir)) == ["3_new.txt", "keep.json"])
     }
 
     @Test func test_prepareOutputDirectory_setsOwnerOnlyPermissions() throws {
@@ -59,5 +59,42 @@ struct OutputDirectoryTests {
         let path = (parent as NSString).appendingPathComponent("handsfree-mac")
         try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: target)
         #expect(throws: (any Error).self) { try prepareOutputDirectory(path) }
+    }
+
+    @Test func test_resolveOutputDir_usesEnv() {
+        #expect(resolveOutputDir(environment: ["HANDSFREE_OUTPUT_DIR": "/x/y"]) == "/x/y")
+    }
+
+    @Test func test_resolveOutputDir_emptyFallsBack() {
+        let path = resolveOutputDir(environment: ["HANDSFREE_OUTPUT_DIR": ""])
+        #expect(path.hasSuffix("/handsfree-mac"))
+        #expect(resolveOutputDir(environment: [:]) == path)
+    }
+
+    @Test func test_resolveOutputDir_expandsTilde() {
+        let path = resolveOutputDir(environment: ["HANDSFREE_OUTPUT_DIR": "~/hf-out"])
+        #expect(!path.hasPrefix("~"))
+        #expect(path.hasSuffix("/hf-out"))
+    }
+
+    @Test func test_prune_keepsUserFilesInACustomDir() throws {
+        let fm = FileManager.default
+        let dir = try makeTempDir()
+        defer { try? fm.removeItem(atPath: dir) }
+        let old = Date().addingTimeInterval(-2 * 86_400)
+        let names = ["requirements.txt", "logo.png", "1796504644024_click.txt", "1796504644024_click.png"]
+        for name in names {
+            let path = (dir as NSString).appendingPathComponent(name)
+            fm.createFile(atPath: path, contents: Data())
+            try fm.setAttributes([.modificationDate: old], ofItemAtPath: path)
+        }
+        pruneResponseFiles(in: dir, olderThan: 86_400)
+        #expect(Set(try fm.contentsOfDirectory(atPath: dir)) == ["requirements.txt", "logo.png"])
+    }
+
+    @Test func test_resolveOutputDir_makesRelativePathsAbsolute() {
+        let path = resolveOutputDir(environment: ["HANDSFREE_OUTPUT_DIR": "./.handsfree"])
+        #expect(path.hasPrefix("/"))
+        #expect(path.hasSuffix("/.handsfree"))
     }
 }
