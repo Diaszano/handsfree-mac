@@ -1264,7 +1264,16 @@ func buildFlatTextResponse(_ toolResponse: ToolResponse) -> String {
 // --- Response Output Directory ---
 
 /// Per-user temp dir (/var/folders/..., not shared /tmp) so other local users can't read screen contents.
-let responseOutputDir = (NSTemporaryDirectory() as NSString).appendingPathComponent("handsfree-mac")
+let responseOutputDir = resolveOutputDir(environment: ProcessInfo.processInfo.environment)
+
+/// `HANDSFREE_OUTPUT_DIR` (with `~` expanded) when set and non-empty, otherwise the per-user temp dir.
+/// `prepareOutputDirectory` still enforces owner-only permissions on whatever this returns.
+func resolveOutputDir(environment: [String: String]) -> String {
+    if let custom = environment["HANDSFREE_OUTPUT_DIR"], !custom.isEmpty {
+        return (custom as NSString).expandingTildeInPath
+    }
+    return (NSTemporaryDirectory() as NSString).appendingPathComponent("handsfree-mac")
+}
 
 /// Create the output dir as owner-only (0700). Refuses a file, a symlink, or a dir owned by someone else.
 func prepareOutputDirectory(_ path: String) throws {

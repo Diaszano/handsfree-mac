@@ -60,4 +60,20 @@ struct OutputDirectoryTests {
         try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: target)
         #expect(throws: (any Error).self) { try prepareOutputDirectory(path) }
     }
+
+    @Test func test_resolveOutputDir_usesEnv() {
+        #expect(resolveOutputDir(environment: ["HANDSFREE_OUTPUT_DIR": "/x/y"]) == "/x/y")
+    }
+
+    @Test func test_resolveOutputDir_emptyFallsBack() {
+        let path = resolveOutputDir(environment: ["HANDSFREE_OUTPUT_DIR": ""])
+        #expect(path.hasSuffix("/handsfree-mac"))
+        #expect(resolveOutputDir(environment: [:]) == path)
+    }
+
+    @Test func test_resolveOutputDir_expandsTilde() {
+        let path = resolveOutputDir(environment: ["HANDSFREE_OUTPUT_DIR": "~/hf-out"])
+        #expect(!path.hasPrefix("~"))
+        #expect(path.hasSuffix("/hf-out"))
+    }
 }
