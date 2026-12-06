@@ -855,6 +855,28 @@ func buildToolResponse(_ result: ActionResult, hasDiff: Bool) -> ToolResponse {
     return response
 }
 
+/// Options for the chained type/press steps of a composed call: no traversal, but the caller's delay applies.
+func composedStepOptions(from options: ActionOptions) -> ActionOptions {
+    var step = ActionOptions(showAnimation: false)
+    step.pidForTraversal = options.pidForTraversal
+    step.delayAfterAction = options.delayAfterAction
+    return step
+}
+
+/// Options for the final traversal of a composed call; it must see the same elements as the before-state.
+func composedFinalOptions(from options: ActionOptions) -> ActionOptions {
+    var final = ActionOptions(
+        traverseAfter: true, onlyVisibleElements: options.onlyVisibleElements, showAnimation: false)
+    final.pidForTraversal = options.pidForTraversal
+    return final
+}
+
+/// The traversal taken to find an `element` is a valid before-state only if nothing scrolled. A scroll that
+/// failed returns the raw point unchanged, so a point outside every window also counts as "may have scrolled".
+func searchTraversalStillValid(rawPoint: CGPoint, adjustedPoint: CGPoint, windows: [CGRect]) -> Bool {
+    adjustedPoint == rawPoint && isPointInAnyWindow(rawPoint, windows: windows)
+}
+
 /// Combine composed-mode results: before-state from the primary action, after-state from the
 /// final traversal, and the first error from the primary or any chained action.
 func mergeComposedResults(primary: ActionResult, additional: [ActionResult], final: ActionResult) -> ActionResult {
@@ -1270,7 +1292,8 @@ let responseOutputDir = resolveOutputDir(environment: ProcessInfo.processInfo.en
 /// `prepareOutputDirectory` still enforces owner-only permissions on whatever this returns.
 func resolveOutputDir(environment: [String: String]) -> String {
     if let custom = environment["HANDSFREE_OUTPUT_DIR"], !custom.isEmpty {
-        return (custom as NSString).expandingTildeInPath
+        // fileURLWithPath resolves a relative path against the working directory, so reported file paths are absolute
+        return URL(fileURLWithPath: (custom as NSString).expandingTildeInPath).standardizedFileURL.path
     }
     return (NSTemporaryDirectory() as NSString).appendingPathComponent("handsfree-mac")
 }
@@ -1290,12 +1313,18 @@ func prepareOutputDirectory(_ path: String) throws {
     try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path)
 }
 
+/// True for names produced by the response writer: digits, underscore, tool name, `.txt` or `.png`.
+func isResponseFileName(_ name: String) -> Bool {
+    name.range(of: #"^\d+_.+\.(txt|png)$"#, options: .regularExpression) != nil
+}
+
 /// Delete response .txt/.png files older than `age` seconds.
 func pruneResponseFiles(in dir: String, olderThan age: TimeInterval, now: Date = Date()) {
     let fm = FileManager.default
     guard let names = try? fm.contentsOfDirectory(atPath: dir) else { return }
     let cutoff = now.addingTimeInterval(-age)
-    for name in names where name.hasSuffix(".txt") || name.hasSuffix(".png") {
+    // Only files this server wrote ("<epoch ms>_<tool>.txt|png"): HANDSFREE_OUTPUT_DIR may be a folder with user files
+    for name in names where isResponseFileName(name) {
         let path = (dir as NSString).appendingPathComponent(name)
         if let modified = try? fm.attributesOfItem(atPath: path)[.modificationDate] as? Date, modified < cutoff {
             try? fm.removeItem(atPath: path)
@@ -1946,7 +1975,11 @@ func setupAndStartServer() async throws -> Server {
                 if let point = clickPoint {
                     let adjusted = await scrollIntoViewIfNeeded(pid: pid, point: point)
                     // Scrolling changes the tree: the search traversal is no longer the true before-state
-                    if adjusted != point { searchTraversal = nil }
+                    if !searchTraversalStillValid(
+                        rawPoint: point, adjustedPoint: adjusted, windows: getAllWindowBoundsFromAPI(pid: pid))
+                    {
+                        searchTraversal = nil
+                    }
                     try InputGuard.shared.throwIfCancelled()
                     lastClickPoint = adjusted
                     if clickDouble {
@@ -1993,8 +2026,7 @@ func setupAndStartServer() async throws -> Server {
                 if isDisruptive { try InputGuard.shared.throwIfCancelled() }
 
                 // Step 2: Additional actions (type, press) — no traversal, just input
-                var minOpts = ActionOptions(showAnimation: false)
-                minOpts.pidForTraversal = options.pidForTraversal
+                let minOpts = composedStepOptions(from: options)
                 var additionalResults: [ActionResult] = []
                 for additionalAction in additionalActions {
                     if primaryResult.primaryActionError != nil || additionalResults.last?.primaryActionError != nil {
@@ -2015,8 +2047,7 @@ func setupAndStartServer() async throws -> Server {
                 if isDisruptive { try InputGuard.shared.throwIfCancelled() }
 
                 // Step 3: Final traversal to capture the after state
-                var finalOpts = ActionOptions(traverseAfter: true, showAnimation: false)
-                finalOpts.pidForTraversal = options.pidForTraversal
+                let finalOpts = composedFinalOptions(from: options)
                 let finalResult = await Task { @MainActor in
                     return await performAction(action: .traverseOnly, optionsInput: finalOpts)
                 }.value
