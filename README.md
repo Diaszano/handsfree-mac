@@ -85,7 +85,7 @@ If the action completed but saving the tree fails, the response has `isError: tr
 
 **Common optional parameters** (accepted by every tool):
 
-- `includeScreenshot` (boolean, default `true`): set to `false` to skip PNG capture, for example `handsfree_refresh_traversal` with `{"pid": 123, "includeScreenshot": false}`.
+- `includeScreenshot` (boolean): save a PNG of the target window. By default it is only saved by `handsfree_open_application_and_traverse` and when the call fails; pass `true` to always save one, `false` to never.
 - `traverseBefore`, `traverseAfter` (boolean): traverse the tree before/after the action (after defaults to true).
 - `showDiff` (boolean): return only what changed between traversals.
 - `onlyVisibleElements` (boolean): limit the traversal to visible elements.

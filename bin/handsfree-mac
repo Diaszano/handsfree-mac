@@ -15,7 +15,7 @@ BINARY="$SCRIPT_DIR/.build/release/handsfree-mac"
 
 if [ ! -f "$BINARY" ]; then
   echo "Binary not found. Building..." >&2
-  cd "$SCRIPT_DIR" && xcrun swift build -c release >&2
+  cd "$SCRIPT_DIR" && xcrun --toolchain com.apple.dt.toolchain.XcodeDefault swift build -c release >&2
 fi
 
 exec "$BINARY" "$@"

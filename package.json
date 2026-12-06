@@ -14,8 +14,8 @@
     "LICENSE"
   ],
   "scripts": {
-    "postinstall": "xcrun swift build -c release",
-    "build": "xcrun swift build -c release"
+    "postinstall": "xcrun --toolchain com.apple.dt.toolchain.XcodeDefault swift build -c release",
+    "build": "xcrun --toolchain com.apple.dt.toolchain.XcodeDefault swift build -c release"
   },
   "keywords": [
     "mcp",
@@ -26,8 +26,8 @@
     "automation",
     "model-context-protocol"
   ],
-  "author": "Mediar <matt@mediar.ai>",
-  "license": "MIT",
+  "author": "Diaszano",
+  "license": "BUSL-1.1",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Diaszano/handsfree-mac.git"

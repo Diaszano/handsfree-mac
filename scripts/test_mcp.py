@@ -366,9 +366,19 @@ def test_click(client: MCPClient, pid: int, search: Optional[str] = None) -> boo
         return False
 
 
+def frontmost_app() -> str:
+    asn = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True).stdout.strip()
+    return subprocess.run(["lsappinfo", "info", "-only", "name", asn], capture_output=True, text=True).stdout.strip()
+
+
 def test_refresh(client: MCPClient, pid: int) -> bool:
     section("Test: refresh_traversal")
+    front_before = frontmost_app()
     result = client.call_tool("handsfree_refresh_traversal", {"pid": pid})
+    front_after = frontmost_app()
+    if front_after != front_before:
+        fail(f"Refresh stole focus: {front_before} -> {front_after}")
+        return False
 
     if result.status != "success":
         fail(f"Refresh failed: {result.error}")
@@ -513,10 +523,11 @@ def test_visible_elements(client: MCPClient, pid: int) -> bool:
         else:
             fail("Click summary missing file_size line")
             passed = False
-        if "hint:" in click_raw or "grep" in click_raw:
-            ok("Click summary has grep hint")
+        # Short responses are inlined under "content:" instead of carrying a grep hint
+        if "hint:" in click_raw or "grep" in click_raw or "content:" in click_raw:
+            ok("Click summary has grep hint or inline content")
         else:
-            fail("Click summary missing grep hint")
+            fail("Click summary has neither grep hint nor inline content")
             passed = False
         # visible_elements may or may not be present depending on diff.added
         if "visible_elements:" in click_raw:

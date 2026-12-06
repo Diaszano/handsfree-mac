@@ -627,6 +627,56 @@ func isStructuralNoise(_ role: String, text: String?) -> Bool {
         || lower.contains("menu")
 }
 
+/// Element pair matched across two traversals whose text differs.
+struct ElementChange {
+    let before: ElementData
+    let after: ElementData
+}
+
+struct TraversalChanges {
+    var added: [ElementData] = []
+    var removed: [ElementData] = []
+    var modified: [ElementChange] = []
+}
+
+/// Diff two traversals: elements match by role and position (within 5pt, nearest wins) or, when both
+/// lack a position, by equal text. Pure moves are not changes; only text changes become `modified`.
+func diffTraversals(before: ResponseData, after: ResponseData) -> TraversalChanges {
+    let tolerance = 5.0
+    var afterByRole: [String: [Int]] = [:]
+    for (i, e) in after.elements.enumerated() { afterByRole[e.role, default: []].append(i) }
+    var matched = Set<Int>()
+    var changes = TraversalChanges()
+
+    for b in before.elements {
+        var best: Int?
+        var bestDistance = Double.greatestFiniteMagnitude
+        for i in afterByRole[b.role] ?? [] where !matched.contains(i) {
+            let a = after.elements[i]
+            if let bx = b.x, let by = b.y, let ax = a.x, let ay = a.y {
+                let distance = (bx - ax) * (bx - ax) + (by - ay) * (by - ay)
+                if distance <= tolerance * tolerance && distance < bestDistance {
+                    best = i
+                    bestDistance = distance
+                }
+            } else if b.x == nil, b.y == nil, a.x == nil, a.y == nil, best == nil,
+                let bt = b.text, let at = a.text, bt == at
+            {
+                best = i
+            }
+        }
+        guard let match = best else {
+            changes.removed.append(b)
+            continue
+        }
+        matched.insert(match)
+        let a = after.elements[match]
+        if b.text != a.text { changes.modified.append(ElementChange(before: b, after: a)) }
+    }
+    changes.added = after.elements.enumerated().filter { !matched.contains($0.offset) }.map(\.element)
+    return changes
+}
+
 /// Build a ToolResponse from an ActionResult.
 /// For actions with diff: returns only the diff (enriched with in_viewport on added elements).
 /// For open/refresh: returns the full traversal (enriched with in_viewport).
@@ -667,8 +717,8 @@ func buildToolResponse(_ result: ActionResult, hasDiff: Bool) -> ToolResponse {
     response.windowBounds = windowBounds
     response.sheetDetected = sheetDetected ? true : nil
 
-    if hasDiff, let rawDiff = result.traversalDiff {
-        let coordinateAttrs: Set<String> = ["x", "y", "width", "height"]
+    if hasDiff, let beforeTraversal = result.traversalBefore, let afterTraversal = result.traversalAfter {
+        let rawDiff = diffTraversals(before: beforeTraversal, after: afterTraversal)
 
         // Filter noise, strip coordinates, add in_viewport, resolve text
         let filteredAdded = rawDiff.added
@@ -702,18 +752,11 @@ func buildToolResponse(_ result: ActionResult, hasDiff: Bool) -> ToolResponse {
         for mod in rawDiff.modified {
             if isScrollBarNoise(mod.before.role) || isScrollBarNoise(mod.after.role) { continue }
 
-            let meaningfulChanges = mod.changes.filter { !coordinateAttrs.contains($0.attributeName) }
-            if meaningfulChanges.isEmpty { continue }
-
-            let diffChanges = meaningfulChanges.map {
+            let diffChanges = [
                 DiffAttributeChange(
-                    attributeName: $0.attributeName,
-                    addedText: $0.addedText,
-                    removedText: $0.removedText,
-                    oldValue: $0.oldValue,
-                    newValue: $0.newValue
-                )
-            }
+                    attributeName: "text", addedText: nil, removedText: nil,
+                    oldValue: mod.before.text, newValue: mod.after.text)
+            ]
 
             let beforeVP: Bool?
             if let x = mod.before.x, let y = mod.before.y, !allWindowBounds.isEmpty {
@@ -793,7 +836,7 @@ func rankElementMatches(_ elements: [EnrichedElementData], search: String, role:
 /// The full JSON is written to a file; this summary contains just the key info + file path.
 func buildCompactSummary(
     toolName: String, params: CallTool.Parameters, toolResponse: ToolResponse, filepath: String?, fileSize: Int,
-    screenshotPath: String? = nil, writeError: String? = nil
+    screenshotPath: String? = nil, writeError: String? = nil, fileText: String = ""
 ) -> String {
     var lines: [String] = []
 
@@ -815,6 +858,7 @@ func buildCompactSummary(
     }
 
     // File path + metadata
+    var inline: [String] = []
     if let filepath = filepath {
         lines.append("file: \(filepath)")
         let elementCount: Int
@@ -827,7 +871,12 @@ func buildCompactSummary(
             elementCount = added + removed + modified
         }
         lines.append("file_size: \(fileSize) bytes (\(elementCount) elements)")
-        lines.append("hint: grep -n 'AXButton' \(filepath)  # search by role or text")
+        inline = inlineContent(fileText)
+        if inline.isEmpty {
+            lines.append("hint: grep -n 'AXButton' \(filepath)  # search by role or text")
+        } else {
+            lines.append(contentsOf: inline)
+        }
     }
     if let writeError = writeError { lines.append("file_error: \(writeError)") }
     if let screenshotPath = screenshotPath {
@@ -946,12 +995,12 @@ func buildCompactSummary(
         }
     }
 
-    // Inline visible interactive elements
-    if let traversal = toolResponse.traversal {
+    // Inline visible interactive elements (skipped when the whole file is already inline)
+    if inline.isEmpty, let traversal = toolResponse.traversal {
         // Full traversal (open/refresh): show all visible interactive elements
         let visLines = buildVisibleElementsSection(elements: traversal.elements, label: "visible_elements")
         lines.append(contentsOf: visLines)
-    } else if let diff = toolResponse.diff, !diff.added.isEmpty {
+    } else if inline.isEmpty, let diff = toolResponse.diff, !diff.added.isEmpty {
         // Diff (click/type/press/scroll): show newly added visible elements
         let visLines = buildVisibleElementsSection(
             elements: diff.added, label: "visible_elements", interactiveCap: 20, textCap: 10)
@@ -973,6 +1022,14 @@ func buildCompactSummary(
     }
 
     return lines.joined(separator: "\n")
+}
+
+/// The dump itself, indented under "content:", when it has at most `maxLines` lines and `maxBytes` bytes; otherwise empty.
+func inlineContent(_ fileText: String, maxLines: Int = 20, maxBytes: Int = 2000) -> [String] {
+    guard !fileText.isEmpty, fileText.utf8.count <= maxBytes else { return [] }
+    let fileLines = fileText.split(separator: "\n", omittingEmptySubsequences: false)
+    guard fileLines.count <= maxLines else { return [] }
+    return ["content:"] + fileLines.map { "  \($0)" }
 }
 
 /// Build a short diff summary string like "3 added, 2 removed, 1 modified."
@@ -1118,11 +1175,13 @@ func buildFlatTextResponse(_ toolResponse: ToolResponse) -> String {
         for mod in diff.modified {
             var changeParts: [String] = []
             for change in mod.changes {
-                let old = change.oldValue ?? change.removedText ?? ""
-                let new = change.newValue ?? change.addedText ?? ""
+                let old = truncate(change.oldValue ?? change.removedText ?? "", maxLen: 80)
+                let new = truncate(change.newValue ?? change.addedText ?? "", maxLen: 80)
                 changeParts.append("\(change.attributeName): '\(old)' -> '\(new)'")
             }
-            lines.append("~ [\(mod.after.role)] \"\(mod.after.text ?? "")\" | \(changeParts.joined(separator: ", "))")
+            lines.append(
+                "~ [\(mod.after.role)] \"\(truncate(mod.after.text ?? "", maxLen: 80))\" | \(changeParts.joined(separator: ", "))"
+            )
         }
     }
 
@@ -1461,6 +1520,42 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint {
     }
 }
 
+/// Client-neutral guidance sent to every MCP client in the initialize response.
+let serverInstructions = """
+    Each call returns a short text summary:
+    - file: full accessibility dump (.txt), one element per line: [Role] "text" x:N y:N w:W h:H visible. Diff lines start with + added, - removed, ~ modified. Search it (e.g. grep) instead of opening it whole.
+    - content: the file inline, when it is short. Then there is no need to open the file.
+    - visible_elements: on-screen elements with coordinates.
+    - screenshot: PNG of the target window. Captured on open_application, on errors, or when you pass includeScreenshot: true. View it only when the summary is ambiguous or an action seemed to have no effect.
+
+    Chain actions to save calls: click_and_traverse takes `text` and `pressKey` (click, type and press in one call); type_and_traverse takes `pressKey`.
+
+    Clicking: pass x, y, w, h from the dump unchanged (the tool clicks the center), or use `element` to match by text. Never derive coordinates from the screenshot: its pixels are not screen coordinates.
+    """
+
+/// Properties every tool accepts, appended to each tool's own schema.
+let commonToolProperties: [String: Value] = [
+    "includeScreenshot": .object([
+        "type": .string("boolean"),
+        "description": .string(
+            "Optional. Save a PNG of the target window. Default: only on open_application and on errors."),
+    ])
+]
+
+/// `schema` plus `commonToolProperties`; a property the schema already defines wins.
+func withCommonProperties(_ schema: Value) -> Value {
+    guard var root = schema.objectValue else { return schema }
+    var properties = root["properties"]?.objectValue ?? [:]
+    for (key, value) in commonToolProperties where properties[key] == nil { properties[key] = value }
+    root["properties"] = .object(properties)
+    return .object(root)
+}
+
+/// Screenshots cost tokens to view and a subprocess to take, so they are opt-in except where they help most.
+func shouldCaptureScreenshot(toolName: String, requested: Bool?, isError: Bool) -> Bool {
+    requested ?? (isError || toolName == "handsfree_open_application_and_traverse")
+}
+
 // Async helper function to set up and start the server
 func setupAndStartServer() async throws -> Server {
     fputs("log: setupAndStartServer: entering function.\n", stderr)
@@ -1470,10 +1565,9 @@ func setupAndStartServer() async throws -> Server {
     let openAppSchema: Value = .object([
         "type": .string("object"),
         "properties": .object([
-            "includeScreenshot": .object(["type": .string("boolean")]),
             "identifier": .object([
                 "type": .string("string"), "description": .string("REQUIRED. App name, path, or bundle ID."),
-            ]),
+            ])
         ]),
         "required": .array([.string("identifier")]),
     ])
@@ -1481,13 +1575,12 @@ func setupAndStartServer() async throws -> Server {
         name: "handsfree_open_application_and_traverse",
         description:
             "Opens/activates an application and then traverses its accessibility tree. Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
-        inputSchema: openAppSchema
+        inputSchema: withCommonProperties(openAppSchema)
     )
 
     let clickSchema: Value = .object([
         "type": .string("object"),
         "properties": .object([
-            "includeScreenshot": .object(["type": .string("boolean")]),
             "pid": .object([
                 "type": .string("integer"), "description": .string("REQUIRED. PID of the target application window."),
             ]),
@@ -1560,13 +1653,12 @@ func setupAndStartServer() async throws -> Server {
         name: "handsfree_click_and_traverse",
         description:
             "Simulates a click, then optionally types text and/or presses a key — all in ONE tool call. Prefer this over separate click → type → press sequences. Example: click a message field, type a message, and press Return to send — all in one call. Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
-        inputSchema: clickSchema
+        inputSchema: withCommonProperties(clickSchema)
     )
 
     let typeSchema: Value = .object([
         "type": .string("object"),
         "properties": .object([
-            "includeScreenshot": .object(["type": .string("boolean")]),
             "pid": .object([
                 "type": .string("integer"), "description": .string("REQUIRED. PID of the target application window."),
             ]),
@@ -1591,16 +1683,15 @@ func setupAndStartServer() async throws -> Server {
         name: "handsfree_type_and_traverse",
         description:
             "Simulates typing text into the app specified by PID, then traverses its accessibility tree. Optionally presses a key after typing — all in one tool call. Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
-        inputSchema: typeSchema
+        inputSchema: withCommonProperties(typeSchema)
     )
 
     let refreshSchema: Value = .object([
         "type": .string("object"),
         "properties": .object([
-            "includeScreenshot": .object(["type": .string("boolean")]),
             "pid": .object([
                 "type": .string("integer"), "description": .string("REQUIRED. PID of the application to traverse."),
-            ]),
+            ])
             // Add optional options here if needed later
         ]),
         "required": .array([.string("pid")]),
@@ -1609,14 +1700,13 @@ func setupAndStartServer() async throws -> Server {
         name: "handsfree_refresh_traversal",
         description:
             "Traverses the accessibility tree of the application specified by PID. Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
-        inputSchema: refreshSchema
+        inputSchema: withCommonProperties(refreshSchema)
     )
 
     // *** NEW: Schema and Tool for Press Key ***
     let pressKeySchema: Value = .object([
         "type": .string("object"),
         "properties": .object([
-            "includeScreenshot": .object(["type": .string("boolean")]),
             "pid": .object([
                 "type": .string("integer"), "description": .string("REQUIRED. PID of the target application window."),
             ]),
@@ -1641,14 +1731,13 @@ func setupAndStartServer() async throws -> Server {
         name: "handsfree_press_key_and_traverse",
         description:
             "Simulates pressing a specific key (like Return, Enter, Escape, Tab, Arrow Keys, regular characters) with optional modifiers, then traverses the accessibility tree. Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
-        inputSchema: pressKeySchema
+        inputSchema: withCommonProperties(pressKeySchema)
     )
 
     // *** NEW: Schema and Tool for Scroll Wheel ***
     let scrollSchema: Value = .object([
         "type": .string("object"),
         "properties": .object([
-            "includeScreenshot": .object(["type": .string("boolean")]),
             "pid": .object([
                 "type": .string("integer"), "description": .string("REQUIRED. PID of the target application window."),
             ]),
@@ -1677,13 +1766,12 @@ func setupAndStartServer() async throws -> Server {
         name: "handsfree_scroll_and_traverse",
         description:
             "Simulates a scroll wheel event at the given coordinates within the app specified by PID, then traverses its accessibility tree. Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
-        inputSchema: scrollSchema
+        inputSchema: withCommonProperties(scrollSchema)
     )
 
     let setValueSchema: Value = .object([
         "type": .string("object"),
         "properties": .object([
-            "includeScreenshot": .object(["type": .string("boolean")]),
             "pid": .object([
                 "type": .string("integer"), "description": .string("REQUIRED. PID of the target application window."),
             ]),
@@ -1718,13 +1806,12 @@ func setupAndStartServer() async throws -> Server {
         name: "handsfree_set_value_and_traverse",
         description:
             "Writes a string into the AX element under (x,y) via kAXValueAttribute. Bypasses the input event tap entirely. Use when typing fails (Catalyst right-pane fields, sandboxed/secure-input contexts). Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
-        inputSchema: setValueSchema
+        inputSchema: withCommonProperties(setValueSchema)
     )
 
     let pressAXSchema: Value = .object([
         "type": .string("object"),
         "properties": .object([
-            "includeScreenshot": .object(["type": .string("boolean")]),
             "pid": .object([
                 "type": .string("integer"), "description": .string("REQUIRED. PID of the target application window."),
             ]),
@@ -1755,13 +1842,12 @@ func setupAndStartServer() async throws -> Server {
         name: "handsfree_press_ax_and_traverse",
         description:
             "Performs kAXPressAction on the AX element under (x,y). Use when a synthetic mouse click is dropped (Catalyst right-pane buttons, sandboxed apps). Often the only path that actuates buttons in those apps. Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
-        inputSchema: pressAXSchema
+        inputSchema: withCommonProperties(pressAXSchema)
     )
 
     let setSelectedSchema: Value = .object([
         "type": .string("object"),
         "properties": .object([
-            "includeScreenshot": .object(["type": .string("boolean")]),
             "pid": .object([
                 "type": .string("integer"), "description": .string("REQUIRED. PID of the target application window."),
             ]),
@@ -1796,7 +1882,7 @@ func setupAndStartServer() async throws -> Server {
         name: "handsfree_set_selected_and_traverse",
         description:
             "Sets kAXSelectedAttribute on the AX element under (x,y). Right primitive for Catalyst table rows, sidebar list entries, outline rows, and other selection-bearing controls that expose AXSelected but no AXPress action (where regular click is dropped and press_ax errors with kAXErrorActionUnsupported). Returns a summary with file path. Use Grep/Read on the file to find specific elements.",
-        inputSchema: setSelectedSchema
+        inputSchema: withCommonProperties(setSelectedSchema)
     )
 
     // --- Aggregate list of tools ---
@@ -1809,26 +1895,7 @@ func setupAndStartServer() async throws -> Server {
     let server = Server(
         name: "SwiftMacOSServerDirect",
         version: "1.0.1",  // x-release-please-version
-        instructions: """
-            Every tool call returns a compact text summary. Key fields in the summary:
-            - file: path to the full accessibility tree (.txt). Use Grep/Read on the file to find specific elements.
-            - screenshot: path to a PNG screenshot of the target window. IMPORTANT: Use the Read tool on this .png file to visually verify the screen state — the accessibility tree alone can be misleading (wrong element matches, stale data, etc.).
-            - visible_elements: a sample of on-screen elements with coordinates.
-
-            Always check the screenshot after interactions (click, type, press) to confirm the action had the intended visual effect.
-
-            CRITICAL — Minimize tool calls by chaining actions:
-            - click_and_traverse supports `text` and `pressKey` params to click, type, AND press a key — all in ONE call.
-            - Example: to type into a Slack message box and send it, use ONE click_and_traverse call with element="Message to X", text="hello", pressKey="Return" — do NOT split into separate click, type, and press calls.
-            - type_and_traverse also supports `pressKey` to type and press in ONE call.
-            - ALWAYS prefer a single combined call over multiple sequential calls.
-
-            CRITICAL — Clicking elements:
-            - NEVER estimate coordinates visually from screenshots. Screenshot pixel positions do NOT match screen coordinates (they differ by the window origin offset).
-            - ALWAYS get coordinates from the accessibility tree (.txt file) or use the `element` parameter for text-based search.
-            - Each line in the .txt file has the format: [Role] "text" x:N y:N w:W h:H visible
-            - Pass these x, y, w, h values directly to click_and_traverse. The tool auto-centers the click at (x+w/2, y+h/2).
-            """,
+        instructions: serverInstructions,
         capabilities: .init(
             tools: .init(listChanged: true)
         )
@@ -1922,7 +1989,8 @@ func setupAndStartServer() async throws -> Server {
             options = options.validated()
             fputs("log: handler(CallTool): constructed ActionOptions: \(options)\n", stderr)
 
-            let includeScreenshot = try getOptionalBool(from: params.arguments, key: "includeScreenshot") ?? true
+            // nil = default policy (see shouldCaptureScreenshot); parsed before any action so a bad value fails the call
+            let includeScreenshot = try getOptionalBool(from: params.arguments, key: "includeScreenshot")
 
             // Track whether this tool returns a diff (click/type/press) or full traversal (open/refresh)
             var hasDiff = false
@@ -2000,7 +2068,7 @@ func setupAndStartServer() async throws -> Server {
                 clickRight = isRightClick
                 primaryAction = .input(action: .click(point: rawPoint))
                 options.pidForTraversal = reqPid
-                options.showDiff = true  // enables traverseBefore automatically
+                options.traverseBefore = true
                 hasDiff = true
 
                 // Optional chained actions: type text and/or press a key after the click
@@ -2019,7 +2087,7 @@ func setupAndStartServer() async throws -> Server {
                 let text = try getRequiredString(from: params.arguments, key: "text")
                 primaryAction = .input(action: .type(text: text))
                 options.pidForTraversal = reqPid
-                options.showDiff = true
+                options.traverseBefore = true
                 hasDiff = true
 
                 // Optional chained press after typing
@@ -2037,7 +2105,7 @@ func setupAndStartServer() async throws -> Server {
                 fputs("log: handler(CallTool): parsed modifierFlags: \(flags)\n", stderr)
                 primaryAction = .input(action: .press(keyName: keyName, flags: flags))
                 options.pidForTraversal = reqPid
-                options.showDiff = true
+                options.traverseBefore = true
                 hasDiff = true
 
             case scrollTool.name:
@@ -2055,7 +2123,7 @@ func setupAndStartServer() async throws -> Server {
                 primaryAction = .input(
                     action: .scroll(point: scrollPoint, deltaY: dy, deltaX: dx))
                 options.pidForTraversal = reqPid
-                options.showDiff = true
+                options.traverseBefore = true
                 hasDiff = true
 
             case setValueTool.name:
@@ -2067,7 +2135,7 @@ func setupAndStartServer() async throws -> Server {
                 lastClickPoint = point
                 primaryAction = .input(action: .axSetValue(point: point, value: value, pid: reqPid))
                 options.pidForTraversal = reqPid
-                options.showDiff = true
+                options.traverseBefore = true
                 hasDiff = true
 
             case pressAXTool.name:
@@ -2078,7 +2146,7 @@ func setupAndStartServer() async throws -> Server {
                 lastClickPoint = point
                 primaryAction = .input(action: .axPress(point: point, pid: reqPid))
                 options.pidForTraversal = reqPid
-                options.showDiff = true
+                options.traverseBefore = true
                 hasDiff = true
 
             case setSelectedTool.name:
@@ -2090,7 +2158,7 @@ func setupAndStartServer() async throws -> Server {
                 lastClickPoint = point
                 primaryAction = .input(action: .axSetSelected(point: point, selected: selected, pid: reqPid))
                 options.pidForTraversal = reqPid
-                options.showDiff = true
+                options.traverseBefore = true
                 hasDiff = true
 
             case refreshTool.name:
@@ -2110,14 +2178,16 @@ func setupAndStartServer() async throws -> Server {
             // --- Determine if this tool is disruptive (takes over input/focus) ---
             let isDisruptive = params.name != refreshTool.name
 
-            // --- Save frontmost app + cursor before disruptive actions ---
+            // --- Save frontmost app for every tool (the SDK's traversal activates the target app) ---
+            savedFrontmostApp = NSWorkspace.shared.frontmostApplication
+
+            // --- Save cursor and engage the input guard before disruptive actions ---
             if isDisruptive {
-                savedFrontmostApp = NSWorkspace.shared.frontmostApplication
                 let nsPos = NSEvent.mouseLocation
                 if let primaryScreen = NSScreen.screens.first {
                     savedCursorPos = CGPoint(x: nsPos.x, y: primaryScreen.frame.height - nsPos.y)
                     fputs(
-                        "log: handler(CallTool): saved cursor \(savedCursorPos!) and frontmost app '\(savedFrontmostApp?.localizedName ?? "nil")' (PID \(savedFrontmostApp?.processIdentifier ?? 0))\n",
+                        "log: handler(CallTool): saved cursor \(savedCursorPos!)\n",
                         stderr)
                 }
 
@@ -2228,8 +2298,7 @@ func setupAndStartServer() async throws -> Server {
                 }.value
                 fputs("log: handler(CallTool): composed — final traversal done.\n", stderr)
 
-                // No diff in composed mode (before/after still present for context)
-                hasDiff = false
+                // Composed mode keeps the primary before-traversal, so the diff is computed as in single actions
                 actionResult = mergeComposedResults(
                     primary: primaryResult, additional: additionalResults, final: finalResult)
             }
@@ -2326,7 +2395,9 @@ func setupAndStartServer() async throws -> Server {
             let screenshotFilepath = "\(outputDir)/\(screenshotFilename)"
             // Use the effective PID (could be app-switched)
             let screenshotPid = toolResponse.appSwitchPid ?? toolResponse.traversalPid ?? options.pidForTraversal
-            if includeScreenshot, let pid = screenshotPid {
+            let wantsScreenshot = shouldCaptureScreenshot(
+                toolName: params.name, requested: includeScreenshot, isError: isError)
+            if wantsScreenshot, let pid = screenshotPid {
                 screenshotPath = captureWindowScreenshot(
                     pid: pid, outputPath: screenshotFilepath, clickPoint: lastClickPoint,
                     traversalWindowBounds: toolResponse.windowBounds)
@@ -2334,7 +2405,8 @@ func setupAndStartServer() async throws -> Server {
 
             let summary = buildCompactSummary(
                 toolName: params.name, params: params, toolResponse: toolResponse, filepath: writtenPath,
-                fileSize: resultTextString.utf8.count, screenshotPath: screenshotPath, writeError: writeError)
+                fileSize: resultTextString.utf8.count, screenshotPath: screenshotPath, writeError: writeError,
+                fileText: resultTextString)
             fputs("log: handler(CallTool): returning compact summary (\(summary.count) chars)\n", stderr)
 
             return .init(content: [.text(text: summary, annotations: nil, _meta: nil)], isError: isError)
