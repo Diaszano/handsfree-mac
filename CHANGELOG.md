@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.0](https://github.com/Diaszano/handsfree-mac/compare/v1.0.1...v1.1.0) (2026-12-06)
+
+
+### Added
+
+* cut tokens and latency of tool responses ([#11](https://github.com/Diaszano/handsfree-mac/issues/11)) ([7914dce](https://github.com/Diaszano/handsfree-mac/commit/7914dcea0dce0f0e1adfd678fca4eed9721c0f96))
+* slimmer schemas, faster diffs and client setup docs ([#12](https://github.com/Diaszano/handsfree-mac/issues/12)) ([6ca19be](https://github.com/Diaszano/handsfree-mac/commit/6ca19be91278bacfb36561f49bb3c989c096bf56))
+
 ## [1.0.1](https://github.com/Diaszano/handsfree-mac/compare/v1.0.0...v1.0.1) (2026-12-03)
 
 
