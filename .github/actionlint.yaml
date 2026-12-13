@@ -1,0 +1,7 @@
+# Remove these two exceptions when actionlint recognizes the v3 client-id input.
+# https://github.com/rhysd/actionlint/issues/669
+paths:
+  '.github/workflows/{mise-tools,release}.yml':
+    ignore:
+      - '^input "client-id" is not defined in action "actions/create-github-app-token@v3"\. available inputs are '
+      - '^missing input "app-id" which is required by action "actions/create-github-app-token@v3"\. all required inputs are '
