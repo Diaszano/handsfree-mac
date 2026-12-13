@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.1](https://github.com/Diaszano/handsfree-mac/compare/v1.1.0...v1.1.1) (2026-12-13)
+
+
+### Fixed
+
+* **ci:** handle stale GitHub App token lint metadata ([#15](https://github.com/Diaszano/handsfree-mac/issues/15)) ([6d5b6bf](https://github.com/Diaszano/handsfree-mac/commit/6d5b6bf4f25383f706f37a7a87ba03083c6e327d))
+
 ## [1.1.0](https://github.com/Diaszano/handsfree-mac/compare/v1.0.1...v1.1.0) (2026-12-06)
 
 
