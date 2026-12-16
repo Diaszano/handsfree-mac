@@ -110,6 +110,23 @@ struct TraversalTests {
         #expect(tokens("AXSlider", value: 1.0 / 3) == ["value:0.3333"])
     }
 
+    // An Electron app builds its tree about a second after being asked: growth, then two equal reads
+    @Test func test_treeSettled() {
+        #expect(!treeSettled(counts: [12]))
+        #expect(!treeSettled(counts: [12, 12, 12]))  // never grew: only the deadline ends the wait
+        #expect(!treeSettled(counts: [12, 13, 189]))  // still growing
+        #expect(treeSettled(counts: [12, 13, 189, 189]))
+    }
+
+    @Test func test_preparedApps_firstTimeOnlyAndBounded() {
+        let apps = PreparedApps(maxPids: 2)
+        #expect(apps.insert(1))
+        #expect(!apps.insert(1))
+        #expect(apps.insert(2))
+        #expect(apps.insert(3))
+        #expect(apps.insert(1))  // 1 was forgotten
+    }
+
     @MainActor @Test func test_traverseApp_pidZeroAndNegativeAreNotApps() {
         // kill(0, 0) and kill(-1, 0) succeed: they address process groups, not an app
         for pid: pid_t in [0, -1] { #expect(throws: TraversalError.self) { try traverseApp(pid: pid) } }

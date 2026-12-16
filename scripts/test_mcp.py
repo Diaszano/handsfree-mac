@@ -509,6 +509,39 @@ def test_menu(client: MCPClient, pid: int) -> bool:
     return passed
 
 
+def test_electron(client: MCPClient) -> bool:
+    """The first read of an Electron app already has its window's content. Opens Bruno, when installed and not
+    already running (a running one may have been read before: nothing to prove), and quits it afterwards."""
+    section("Test: first read of an Electron app (Bruno)")
+    running = subprocess.run(["pgrep", "-x", "Bruno"], capture_output=True).returncode == 0
+    if not os.path.isdir("/Applications/Bruno.app") or running:
+        info("Skipped: needs Bruno installed and not running")
+        return True
+    subprocess.run(["open", "-g", "-a", "Bruno"], check=True)
+    try:
+        time.sleep(8)
+        pid = int(subprocess.run(["pgrep", "-x", "Bruno"], capture_output=True, text=True).stdout.split()[0])
+
+        def read():
+            start = time.time()
+            result = client.call_tool("handsfree_refresh_traversal", {"pid": pid})
+            framed = [l for l in open(result.file).read().splitlines() if " x:" in l] if result.file else []
+            return len(framed), time.time() - start
+
+        first, first_time = read()
+        second, second_time = read()
+        checks = [
+            (f"the first read has the window's content ({first} positioned elements in {first_time:.1f}s)", first >= 50),
+            (f"the second read does not wait again ({second} elements in {second_time:.1f}s)",
+             second >= 50 and second_time < 2),
+        ]
+        for label, condition in checks:
+            (ok if condition else fail)(label)
+        return all(condition for _, condition in checks)
+    finally:
+        subprocess.run(["osascript", "-e", 'tell application "Bruno" to quit'])
+
+
 def test_refresh(client: MCPClient, pid: int) -> bool:
     section("Test: refresh_traversal")
     front_before = frontmost_app()
@@ -1143,6 +1176,9 @@ def main():
                     pid = test_open_app(client, args.app)
                 if pid:
                     results.append((name, test(client, pid)))
+
+        if args.test == "electron":
+            results.append(("electron", test_electron(client)))
 
         if args.test == "browser":
             results.append(("browser", test_browser(client)))

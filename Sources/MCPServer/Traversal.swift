@@ -193,6 +193,64 @@ struct ElementAttributes {
 /// hitting a cap sets `stats.truncated`.
 @MainActor
 func traverseApp(pid: pid_t, onlyVisibleElements: Bool = false) throws -> ResponseData {
+    var response = try readAppTree(pid: pid, onlyVisibleElements: onlyVisibleElements)
+    // Electron and Chromium apps keep their tree nearly empty until asked for it: ask once per app, then
+    // wait for the tree (measured in Bruno: 12 elements, then 189 between 0.7 and 1.0 s later)
+    if PreparedApps.shared.insert(pid), enableManualAccessibility(pid: pid) {
+        let deadline = Date().addingTimeInterval(3)
+        var counts = [response.elements.count]
+        while !treeSettled(counts: counts), Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.25)
+            response = try readAppTree(pid: pid, onlyVisibleElements: onlyVisibleElements)
+            counts.append(response.elements.count)
+        }
+        fputs("log: traverseApp: turned on AXManualAccessibility for PID \(pid), element counts \(counts)\n", stderr)
+    }
+    return response
+}
+
+/// True once the tree grew past its first size and two reads in a row agree.
+func treeSettled(counts: [Int]) -> Bool {
+    guard let first = counts.first, let last = counts.last, counts.count >= 2 else { return false }
+    return last > first && counts[counts.count - 2] == last
+}
+
+/// The pids already asked for their full tree, oldest forgotten first (asking again is harmless).
+final class PreparedApps: @unchecked Sendable {
+    static let shared = PreparedApps(maxPids: 8)
+    private let maxPids: Int
+    private var pids: [pid_t] = []
+    private let lock = NSLock()
+
+    init(maxPids: Int) { self.maxPids = maxPids }
+
+    /// True the first time a pid is seen.
+    func insert(_ pid: pid_t) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !pids.contains(pid) else { return false }
+        pids.append(pid)
+        if pids.count > maxPids { pids.removeFirst() }
+        return true
+    }
+}
+
+/// Sets AXManualAccessibility on the app. False when the app has no such attribute (every app that is not
+/// Chromium-based) or already has it on: then there is nothing to wait for.
+@MainActor
+func enableManualAccessibility(pid: pid_t) -> Bool {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 5.0)
+    let name = "AXManualAccessibility" as CFString
+    var settable: DarwinBoolean = false
+    guard AXUIElementIsAttributeSettable(app, name, &settable) == .success, settable.boolValue else { return false }
+    var current: CFTypeRef?
+    if AXUIElementCopyAttributeValue(app, name, &current) == .success, (current as? Bool) == true { return false }
+    return AXUIElementSetAttributeValue(app, name, kCFBooleanTrue) == .success
+}
+
+@MainActor
+private func readAppTree(pid: pid_t, onlyVisibleElements: Bool) throws -> ResponseData {
     let start = Date()
     // AppKit's list of running apps can miss a live app for a moment (seen in the live suite, about 1 run
     // in 4): the process table decides whether the app exists, AppKit only supplies the name
