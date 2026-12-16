@@ -1009,13 +1009,15 @@ func rankElementMatches(_ elements: [EnrichedElementData], search: String, role:
 /// The full JSON is written to a file; this summary contains just the key info + file path.
 func buildCompactSummary(
     toolName: String, params: CallTool.Parameters, toolResponse: ToolResponse, filepath: String?, fileSize: Int,
-    screenshotPath: String? = nil, writeError: String? = nil, fileText: String = ""
+    screenshotPath: String? = nil, writeError: String? = nil, fileText: String = "", waitNote: String? = nil
 ) -> String {
     var lines: [String] = []
 
     // Status line
+    let waitTimedOut = waitNote?.hasPrefix("timed out") == true
     let status =
-        (toolResponse.primaryActionError != nil || toolResponse.traversalError != nil || writeError != nil)
+        (toolResponse.primaryActionError != nil || toolResponse.traversalError != nil || writeError != nil
+            || waitTimedOut)
         ? "error" : "success"
     lines.append("status: \(status)")
 
@@ -1062,6 +1064,7 @@ func buildCompactSummary(
     if let err = toolResponse.traversalError {
         lines.append("traversal_error: \(err)")
     }
+    if let waitNote { lines.append("wait: \(waitNote)") }
 
     // Tool-specific summary line
     let summaryLine: String
@@ -1745,6 +1748,8 @@ let serverInstructions = """
 
     A container lists at most 200 children and a dump at most 2000 elements: scroll to reach the rest.
 
+    Pass waitFor to any tool to wait for content that loads after the action instead of guessing a delay.
+
     Clicking: pass x, y, w, h from the dump unchanged (the tool clicks the center), or use `element` to match by text. Never derive coordinates from the screenshot: its pixels are not screen coordinates.
     """
 
@@ -1875,6 +1880,8 @@ func setupAndStartServer() async throws -> Server {
 
             // nil = default policy (see shouldCaptureScreenshot); parsed before any action so a bad value fails the call
             let includeScreenshot = try getOptionalBool(from: params.arguments, key: "includeScreenshot")
+            let waitFor = params.arguments?["waitFor"]?.stringValue
+            let waitTimeout = clampedWaitTimeout(try getOptionalDouble(from: params.arguments, key: "waitTimeout"))
 
             // Track whether this tool returns a diff (click/type/press) or full traversal (open/refresh)
             var hasDiff = false
@@ -2227,6 +2234,26 @@ func setupAndStartServer() async throws -> Server {
             }
             if let before = searchTraversal { actionResult.traversalBefore = before }
 
+            // --- Wait for content that loads after the action (the guard stays engaged meanwhile) ---
+            var waitNote: String?
+            if let waitFor, !waitFor.isEmpty, actionResult.primaryActionError == nil,
+                let waitPid = options.pidForTraversal ?? actionResult.traversalPid ?? actionResult.openResult?.pid
+            {
+                let onlyVisible = options.onlyVisibleElements
+                let waited = await waitForElement(
+                    text: waitFor, timeout: waitTimeout, shouldStop: { InputGuard.shared.wasCancelled }
+                ) {
+                    try? await Task { @MainActor in
+                        try traverseAccessibilityTree(pid: waitPid, onlyVisibleElements: onlyVisible)
+                    }.value
+                }
+                if let last = waited.last { actionResult.traversalAfter = last }
+                waitNote =
+                    waited.found
+                    ? "'\(waitFor)' appeared"
+                    : "timed out after \(String(format: "%g", waitTimeout))s waiting for '\(waitFor)'"
+            }
+
             // --- Disengage input guard and check for late cancellation ---
             if isDisruptive {
                 // Small delay to give user time to press Esc after the action completes
@@ -2288,6 +2315,7 @@ func setupAndStartServer() async throws -> Server {
                 actionResult.primaryActionError != nil
                 || (options.traverseBefore && actionResult.traversalBeforeError != nil)
                 || (options.traverseAfter && actionResult.traversalAfterError != nil)
+                || waitNote?.hasPrefix("timed out") == true
 
             if isError {
                 fputs(
@@ -2331,7 +2359,7 @@ func setupAndStartServer() async throws -> Server {
             let summary = buildCompactSummary(
                 toolName: params.name, params: params, toolResponse: toolResponse, filepath: writtenPath,
                 fileSize: resultTextString.utf8.count, screenshotPath: screenshotPath, writeError: writeError,
-                fileText: resultTextString)
+                fileText: resultTextString, waitNote: waitNote)
             fputs("log: handler(CallTool): returning compact summary (\(summary.count) chars)\n", stderr)
 
             return .init(content: [.text(text: summary, annotations: nil, _meta: nil)], isError: isError)

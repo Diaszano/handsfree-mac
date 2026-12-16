@@ -584,6 +584,12 @@ def test_browser(client: MCPClient) -> bool:
     center = {"pid": pid, "x": window["x"] + window["width"] // 2, "y": window["y"] + window["height"] // 2}
     checks = []
 
+    loader = line("CARREGAR")
+    result = client.call_tool("handsfree_click_and_traverse", {"pid": pid, **_box(loader), "waitFor": "CARREGADO"})
+    checks.append(("waitFor returns once late content appears", "wait: 'CARREGADO' appeared" in result.raw))
+    result = client.call_tool("handsfree_refresh_traversal", {"pid": pid, "waitFor": "JAMAIS", "waitTimeout": 1})
+    checks.append(("waitFor times out as an error", "timed out" in result.raw and result.status == "error"))
+
     client.call_tool("handsfree_scroll_and_traverse", {**center, "deltaY": -500})
     time.sleep(1)
     top = line("LINHA-005")

@@ -2,6 +2,7 @@
 <!-- Fixture for `python3 scripts/test_mcp.py --test browser`: 300 buttons, each sets the title when clicked. -->
 <title>scrolltest</title>
 <body style="font:16px sans-serif">
+<p id="loader"><button onclick="setTimeout(() => document.getElementById('loader').insertAdjacentHTML('afterend', '<p>CARREGADO</p>'), 1500)">CARREGAR</button></p>
 <p><button onclick="document.title='CLICOU-001'">LINHA-001</button></p>
 <p><button onclick="document.title='CLICOU-002'">LINHA-002</button></p>
 <p><button onclick="document.title='CLICOU-003'">LINHA-003</button></p>
