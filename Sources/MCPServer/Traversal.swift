@@ -194,9 +194,10 @@ struct ElementAttributes {
 @MainActor
 func traverseApp(pid: pid_t, onlyVisibleElements: Bool = false) throws -> ResponseData {
     let start = Date()
-    guard let runningApp = NSRunningApplication(processIdentifier: pid) else {
-        throw TraversalError.appNotFound(pid: pid)
-    }
+    // AppKit's list of running apps can miss a live app for a moment (seen in the live suite, about 1 run
+    // in 4): the process table decides whether the app exists, AppKit only supplies the name
+    let runningApp = NSRunningApplication(processIdentifier: pid)
+    guard runningApp != nil || kill(pid, 0) == 0 else { throw TraversalError.appNotFound(pid: pid) }
     guard AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) else {
         throw TraversalError.accessibilityDenied
     }
@@ -292,6 +293,6 @@ func traverseApp(pid: pid_t, onlyVisibleElements: Bool = false) throws -> Respon
     statistics.count = elements.count
 
     return ResponseData(
-        app_name: runningApp.localizedName ?? "App (PID: \(pid))", elements: elements, stats: statistics,
+        app_name: runningApp?.localizedName ?? "App (PID: \(pid))", elements: elements, stats: statistics,
         processing_time_seconds: String(format: "%.2f", Date().timeIntervalSince(start)))
 }
