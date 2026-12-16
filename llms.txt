@@ -16,7 +16,7 @@ AI coding assistants (Claude Code, Cursor, VS Code with Copilot) that need to in
 
 ## Available MCP Tools
 
-The server exposes nine tools. Every tool returns a compact text summary containing a file path to the full accessibility tree dump (.txt) and a screenshot (.png). Callers should use Grep/Read on those files to find specific elements.
+The server exposes twelve tools. Every tool returns a compact text summary containing a file path to the full accessibility tree dump (.txt) and a screenshot (.png). Callers should use Grep/Read on those files to find specific elements.
 
 ### 1. handsfree_open_application_and_traverse
 
@@ -91,7 +91,27 @@ Sets kAXSelectedAttribute on the element under (x, y). For table rows, sidebar e
 - `width`, `height` (number, optional): Element dimensions; when both are given the hit test uses the center
 - `selected` (boolean, optional): true (default) to select, false to deselect
 
-### 9. handsfree_refresh_traversal
+### 9. handsfree_list_apps
+
+Lists running apps (those with a Dock icon) with their PIDs, bundle IDs and windows, one line per app and per window. Activates nothing and takes no parameters; use it to get a PID without bringing the app to the front.
+
+### 10. handsfree_drag_and_traverse
+
+Drags with the left mouse button: reorder items, resize, move sliders, drop files.
+
+- `pid` (number, required): Process ID of the target application
+- `fromX`, `fromY` (number, required): Where the drag starts, from the dump
+- `toX`, `toY` (number, required): Where the drag ends
+- `duration` (number, optional): Seconds the drag takes (default 0.5, between 0.1 and 5)
+
+### 11. handsfree_hover_and_traverse
+
+Moves the pointer over a point without clicking, to reveal tooltips and hover menus. Raise `delayAfterAction` for slow tooltips.
+
+- `pid` (number, required): Process ID of the target application
+- `x`, `y` (number, required): Top-left of the element; with `width` and `height` the pointer rests on its center
+
+### 12. handsfree_refresh_traversal
 
 Reads the current accessibility tree without performing any action. Useful for checking UI state.
 
@@ -103,6 +123,14 @@ These can be passed to any tool to override default behavior. The server compute
 
 - `onlyVisibleElements` (boolean): Keep only elements inside the app's windows, plus menus. Smaller dump, same speed
 - `delayAfterAction` (number): Delay in seconds after performing the action
+- `waitFor` (string): After the action, wait until an element containing this text appears. On timeout the call is an error and still returns the last dump
+- `waitTimeout` (number): Seconds to wait for `waitFor` (default 5, max 15)
+
+`handsfree_list_apps` takes none of these.
+
+Typing: `handsfree_type_and_traverse` and the `text` of `handsfree_click_and_traverse` paste text longer than 200 characters through the clipboard (typing costs about 30 ms per character) and restore the clipboard afterwards. Pass `paste: true` or `paste: false` to force either way.
+
+Scrolling: the diff of `handsfree_scroll_and_traverse` lists the elements that came on screen, with their new coordinates, or `No changes.` at the end of the content. Clicking an off-screen element scrolls it into view first, however far it is.
 
 Environment: `HANDSFREE_OUTPUT_DIR` sets where dumps and screenshots are written (default `$TMPDIR/handsfree-mac`).
 
