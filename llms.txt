@@ -4,7 +4,7 @@
 
 ## Overview
 
-handsfree-mac is a Model Context Protocol (MCP) server written in Swift that gives AI assistants programmatic control over any macOS application. It uses Apple's native Accessibility APIs (AXUIElement, CGEvent) to read UI state and perform actions, rather than relying on screenshots or pixel matching. The server communicates over stdio and exposes twelve tools for opening apps, clicking elements, typing text, pressing keys, scrolling, and reading the accessibility tree.
+handsfree-mac is a Model Context Protocol (MCP) server written in Swift that gives AI assistants programmatic control over any macOS application. It uses Apple's native Accessibility APIs (AXUIElement, CGEvent) to read UI state and perform actions, rather than relying on screenshots or pixel matching. The server communicates over stdio and exposes thirteen tools for opening apps, clicking elements, typing text, pressing keys, scrolling, and reading the accessibility tree.
 
 - GitHub: https://github.com/Diaszano/handsfree-mac
 - License: BSL 1.1
@@ -16,7 +16,7 @@ AI coding assistants (Claude Code, Cursor, VS Code with Copilot) that need to in
 
 ## Available MCP Tools
 
-The server exposes twelve tools. Every tool returns a compact text summary containing a file path to the full accessibility tree dump (.txt) and a screenshot (.png). Callers should use Grep/Read on those files to find specific elements.
+The server exposes thirteen tools. Every tool returns a compact text summary containing a file path to the full accessibility tree dump (.txt) and a screenshot (.png). Callers should use Grep/Read on those files to find specific elements.
 
 ### 1. handsfree_open_application_and_traverse
 
