@@ -33,6 +33,35 @@ struct ElementActionsTests {
         for error: AXError in [.success, .attributeUnsupported, .cannotComplete, .noValue] { #expect(!isGone(error)) }
     }
 
+    @Test func test_pressFailureMessage() {
+        #expect(pressFailureMessage(.pressed, ref: "e42", pid: 7) == nil)
+        #expect(
+            pressFailureMessage(.ambiguous("AXError -25204"), ref: "e42", pid: 7)
+                == "AXPress returned AXError -25204 on ref e42; it may have taken effect. Check the diff before retrying."
+        )
+        #expect(pressFailureMessage(.unsupported, ref: "e42", pid: 7) == "ref e42 does not accept AXPress.")
+        #expect(pressFailureMessage(.stale, ref: "e42", pid: 7)?.contains("is not in the last read of PID 7") == true)
+    }
+
+    @Test func test_clickAfterPress_neverClicksAfterAnAmbiguousPress() throws {
+        // nil = nothing was pressed, click with the mouse; anything else = the press counts as done
+        #expect(try clickAfterPress(.unsupported, ref: "e42", pid: 7) == nil)
+        #expect(try clickAfterPress(.pressed, ref: "e42", pid: 7) == .some(nil))
+        #expect(
+            try clickAfterPress(.ambiguous("AXError -25204"), ref: "e42", pid: 7)
+                == .some("AXPress returned AXError -25204; it may have taken effect. Check the diff before retrying."))
+        #expect(throws: RefError.self) { try clickAfterPress(.stale, ref: "e42", pid: 7) }
+    }
+
+    @Test func test_takesOverInput() {
+        // Only a call that posts mouse or keyboard events activates the app, engages the guard and can be cancelled
+        #expect(takesOverInput(isRefresh: true, accessibilityOnly: false, pressed: false, chained: false) == false)
+        #expect(takesOverInput(isRefresh: false, accessibilityOnly: true, pressed: false, chained: false) == false)
+        #expect(takesOverInput(isRefresh: false, accessibilityOnly: false, pressed: true, chained: false) == false)
+        #expect(takesOverInput(isRefresh: false, accessibilityOnly: false, pressed: true, chained: true))
+        #expect(takesOverInput(isRefresh: false, accessibilityOnly: false, pressed: false, chained: false))
+    }
+
     @Test func test_noPositionMessage() {
         #expect(
             RefError.noPosition(ref: "e42").localizedDescription

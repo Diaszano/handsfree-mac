@@ -257,18 +257,11 @@ func pressOrLocate(pid: pid_t, id: String, allowPress: Bool, before: ResponseDat
         .joined(separator: " ")
     if allowPress, let target = nearestAccepting(element, maxLevels: 2, parent: axParent, accepts: acceptsPress) {
         let beforeRead = try before ?? traverseApp(pid: pid, onlyVisibleElements: onlyVisible)
-        switch axPress(target) {
-        case .pressed:
+        if let note = try clickAfterPress(axPress(target), ref: id, pid: pid) {
             plan.pressed = true
             plan.before = beforeRead
+            plan.note = note
             return plan
-        case .ambiguous(let error):
-            plan.pressed = true
-            plan.before = beforeRead
-            plan.note = "AXPress returned \(error); it may have taken effect. Check the diff before retrying."
-            return plan
-        case .stale: throw RefError.stale(ref: id, pid: pid)
-        case .unsupported: break
         }
     }
     if let frame = currentFrame(element) { plan.point = CGPoint(x: frame.midX, y: frame.midY) }
@@ -342,12 +335,7 @@ private func performAX(_ request: AXRequest, on target: AXUIElement?) -> String?
         }
         switch request.operation {
         case .press:
-            switch axPress(target) {
-            case .pressed: return nil
-            case .stale: return RefError.stale(ref: ref, pid: request.pid).localizedDescription
-            case .unsupported: return RefError.notAccepted(ref: ref, what: "AXPress").localizedDescription
-            case .ambiguous(let error): return "AXPress failed on ref \(ref): \(error)"
-            }
+            return pressFailureMessage(axPress(target), ref: ref, pid: request.pid)
         case .setValue(let value): return failure(axSetValue(target, value), "Setting AXValue")
         case .setSelected(let selected): return failure(axSetSelected(target, selected), "Setting AXSelected")
         }
@@ -512,6 +500,8 @@ struct ToolResponse: Codable {
 
     // Elements whose only change is their position, when there are too many to list (see `maxListedMoves`)
     var movedCount: Int?
+    // State changes of elements without a frame (items of closed menus), when there were any: not listed
+    var unlistedStateChanges: Int?
 
     // Window bounds from traversal (used to match correct CGWindow for screenshots)
     var windowBounds: CGRect?
@@ -930,6 +920,8 @@ struct TraversalChanges {
     var added: [ElementData] = []
     var removed: [ElementData] = []
     var modified: [ElementChange] = []
+    /// State changes of elements without a frame: not listed (see `diffTraversals`), but they did happen.
+    var unlistedStateChanges = 0
 }
 
 /// True when the element sits more than `tolerance` points from where it was.
@@ -975,6 +967,8 @@ func diffTraversals(before: ResponseData, after: ResponseData) -> TraversalChang
         // by the hundred as focus moves
         if b.text != a.text || (b.state != a.state && a.x != nil) || movedBeyond(tolerance, b, a) {
             changes.modified.append(ElementChange(before: b, after: a))
+        } else if b.state != a.state {
+            changes.unlistedStateChanges += 1
         }
     }
 
@@ -1101,6 +1095,7 @@ func buildToolResponse(
         response.diff = EnrichedTraversalDiff(added: added, removed: [], modified: [])
     } else if hasDiff, let beforeTraversal = result.traversalBefore, let afterTraversal = result.traversalAfter {
         let rawDiff = diffTraversals(before: beforeTraversal, after: afterTraversal)
+        if rawDiff.unlistedStateChanges > 0 { response.unlistedStateChanges = rawDiff.unlistedStateChanges }
         let afterText = TextIndex(afterTraversal)
         let beforeText = TextIndex(beforeTraversal)
 
@@ -1437,7 +1432,9 @@ func buildCompactSummary(
         let unchanged = diff.map { $0.added.isEmpty && $0.removed.isEmpty && $0.modified.isEmpty } ?? true
         if let note = toolResponse.actionNote {
             lines.append("note: \(note)")
-        } else if method == "ax-press", unchanged, toolResponse.movedCount == nil {
+        } else if method == "ax-press", unchanged, toolResponse.movedCount == nil,
+            toolResponse.unlistedStateChanges == nil
+        {
             lines.append("note: No change after AXPress. If the click had no effect, repeat with synthetic: true.")
         }
     }
@@ -1887,22 +1884,36 @@ func scrollStepLines(distance: CGFloat, viewportHeight: CGFloat, lineHeight: CGF
 }
 
 /// True when the element the app hit-tests at the target's center is the target itself or a part of it
-/// (a label inside a button), and not something drawn over it.
-func hitIsTarget(hitText: String?, hitFrame: CGRect?, targetText: String, targetFrame: CGRect?) -> Bool {
-    if hitText == targetText { return true }
-    if let hitFrame, let targetFrame { return targetFrame.insetBy(dx: -2, dy: -2).contains(hitFrame) }
-    return false
+/// (a label inside a button), and not something drawn over it. "Part of it" is by ancestry, never by geometry:
+/// a toolbar icon can sit wholly inside the rectangle of the content scrolled under it.
+func hitIsTarget(hitText: String?, insideTarget: Bool, targetText: String) -> Bool {
+    hitText == targetText || insideTarget
 }
 
 /// False when the app reports something else at `center`: content scrolled up first enters the window under
 /// the app's toolbar, where a click would land on the toolbar. True when the hit-test itself fails.
-func isUncovered(appElement: AXUIElement, center: CGPoint, targetText: String, targetFrame: CGRect?) -> Bool {
+func isUncovered(appElement: AXUIElement, center: CGPoint, targetText: String, target: AXUIElement?) -> Bool {
     var hit: AXUIElement?
     guard AXUIElementCopyElementAtPosition(appElement, Float(center.x), Float(center.y), &hit) == .success, let hit
     else { return true }
-    return hitIsTarget(
-        hitText: getAXElementText(hit), hitFrame: getAXElementFrame(hit), targetText: targetText,
-        targetFrame: targetFrame)
+    let inside = target.map { target in
+        nearestAccepting(hit, maxLevels: 5, parent: axParent, accepts: { CFEqual($0, target) }) != nil
+    }
+    let hitText = getAXElementText(hit)
+    let uncovered = hitIsTarget(hitText: hitText, insideTarget: inside ?? false, targetText: targetText)
+    if !uncovered { fputs("log: isUncovered: \(hitText ?? "an unnamed element") covers \(center)\n", stderr) }
+    return uncovered
+}
+
+func isOnADisplay(_ point: CGPoint, displays: [CGRect]) -> Bool {
+    displays.contains { $0.contains(point) }
+}
+
+func activeDisplayBounds() -> [CGRect] {
+    var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+    var count: UInt32 = 0
+    guard CGGetActiveDisplayList(16, &ids, &count) == .success else { return [] }
+    return ids.prefix(Int(count)).map { CGDisplayBounds($0) }
 }
 
 func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
@@ -1910,8 +1921,13 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
     AXUIElementSetMessagingTimeout(appElement, 5.0)
 
     guard let (windowElement, windowBounds) = getWindowContainingPoint(appElement: appElement, point: point) else {
-        fputs("log: scrollIntoViewIfNeeded: could not get window bounds, using original point\n", stderr)
-        return point
+        // An app without windows (a menu bar extra) is clicked where asked, but only at a point that exists
+        let displays = activeDisplayBounds()
+        let reachable = displays.isEmpty || isOnADisplay(point, displays: displays)
+        fputs(
+            "log: scrollIntoViewIfNeeded: could not get window bounds, "
+                + (reachable ? "using original point\n" : "and \(point) is off every display\n"), stderr)
+        return reachable ? point : nil
     }
 
     if windowBounds.contains(point) {
@@ -1994,7 +2010,8 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
             {
                 let center = CGPoint(x: frame.midX, y: frame.midY)
                 if !mayBeCovered()
-                    || isUncovered(appElement: appElement, center: center, targetText: targetText, targetFrame: frame)
+                    || isUncovered(
+                        appElement: appElement, center: center, targetText: targetText, target: targetElement)
                 {
                     fputs(
                         "log: scrollIntoViewIfNeeded: \"\(targetText)\" in view at \(frame) after \(step) steps\n",
@@ -2011,7 +2028,7 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
                 let foundCenter = findElementByText(root: windowElement, text: targetText, viewport: windowBounds),
                 heldFrame == nil || !mayBeCovered()
                     || isUncovered(
-                        appElement: appElement, center: foundCenter, targetText: targetText, targetFrame: heldFrame)
+                        appElement: appElement, center: foundCenter, targetText: targetText, target: targetElement)
             {
                 fputs(
                     "log: scrollIntoViewIfNeeded: found \"\(targetText)\" at \(foundCenter) after \(step) steps\n",
@@ -2264,6 +2281,7 @@ func setupAndStartServer() async throws -> Server {
 
             // A click on a named element: whether AXPress already did it, and what the summary says about it
             var axPressed = false
+            var frontBeforePress: NSRunningApplication?
             var clickMethod: String?
             var clickTarget: String?
             var clickNote: String?
@@ -2373,6 +2391,7 @@ func setupAndStartServer() async throws -> Server {
                     let allowPress = !isDoubleClick && !isRightClick && !forceSynthetic
                     let before = searchTraversal
                     let onlyVisible = options.onlyVisibleElements
+                    frontBeforePress = NSWorkspace.shared.frontmostApplication
                     let plan: ClickPlan
                     do {
                         plan = try await Task { @MainActor in
@@ -2554,13 +2573,15 @@ func setupAndStartServer() async throws -> Server {
 
             // --- Determine if this tool is disruptive (takes over input/focus) ---
             // An accessibility-only action posts no input: like a read, it leaves the user's focus alone
-            let isDisruptive =
-                params.name != refreshTool.name && axRequest == nil && !(axPressed && additionalActions.isEmpty)
+            let isDisruptive = takesOverInput(
+                isRefresh: params.name == refreshTool.name, accessibilityOnly: axRequest != nil, pressed: axPressed,
+                chained: !additionalActions.isEmpty)
 
             // --- Save focus and cursor, and engage the input guard, before disruptive actions ---
             // A refresh only reads the tree, which activates nothing, so it has nothing to put back.
             if isDisruptive {
-                savedFrontmostApp = NSWorkspace.shared.frontmostApplication
+                // Before the press, when there was one: a press can itself bring the target app forward
+                savedFrontmostApp = frontBeforePress ?? NSWorkspace.shared.frontmostApplication
                 let nsPos = NSEvent.mouseLocation
                 if let primaryScreen = NSScreen.screens.first {
                     savedCursorPos = CGPoint(x: nsPos.x, y: primaryScreen.frame.height - nsPos.y)

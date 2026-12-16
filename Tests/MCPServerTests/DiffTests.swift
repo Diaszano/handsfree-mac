@@ -144,6 +144,11 @@ struct DiffTests {
         }
         let d = diffTraversals(before: response([item([])]), after: response([item(["disabled"])]))
         #expect(d.modified.isEmpty && d.added.isEmpty && d.removed.isEmpty)
+        #expect(d.unlistedStateChanges == 1)  // not listed, but something did change
+        let built = buildToolResponse(
+            ActionOutcome(traversalBefore: response([item([])]), traversalAfter: response([item(["disabled"])])),
+            hasDiff: true)
+        #expect(built.unlistedStateChanges == 1)
     }
 
     @Test func test_buildToolResponse_manyMovesAreCountedNotListed() {

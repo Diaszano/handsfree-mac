@@ -74,6 +74,37 @@ func classifyPress(_ error: AXError) -> PressOutcome {
     }
 }
 
+/// What a press_ax call reports for its press; nil when the app accepted it.
+func pressFailureMessage(_ outcome: PressOutcome, ref: String, pid: pid_t) -> String? {
+    switch outcome {
+    case .pressed: return nil
+    case .stale: return RefError.stale(ref: ref, pid: pid).localizedDescription
+    case .unsupported: return RefError.notAccepted(ref: ref, what: "AXPress").localizedDescription
+    case .ambiguous(let error):
+        return "AXPress returned \(error) on ref \(ref); it may have taken effect. Check the diff before retrying."
+    }
+}
+
+/// What a click does after trying AXPress. nil: nothing was pressed, click with the mouse. Otherwise the press
+/// counts as done, with a caution for the summary when the app's answer was ambiguous: clicking after it could
+/// act twice.
+func clickAfterPress(_ outcome: PressOutcome, ref: String, pid: pid_t) throws -> String?? {
+    switch outcome {
+    case .unsupported: return nil
+    case .pressed: return .some(nil)
+    case .ambiguous(let error):
+        return .some("AXPress returned \(error); it may have taken effect. Check the diff before retrying.")
+    case .stale: throw RefError.stale(ref: ref, pid: pid)
+    }
+}
+
+/// True for a call that posts mouse or keyboard events: it activates the app, engages the input guard and can
+/// be cancelled. A read, an accessibility-only tool and a click that AXPress already did (with nothing typed
+/// after it) leave the user's focus alone.
+func takesOverInput(isRefresh: Bool, accessibilityOnly: Bool, pressed: Bool, chained: Bool) -> Bool {
+    !isRefresh && !accessibilityOnly && !(pressed && !chained)
+}
+
 func axParent(_ element: AXUIElement) -> AXUIElement? {
     var value: CFTypeRef?
     guard AXUIElementCopyAttributeValue(element, kAXParentAttribute as CFString, &value) == .success, let value,

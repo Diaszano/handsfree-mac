@@ -135,6 +135,14 @@ struct SummaryTests {
         #expect(!clickSummary(response, ["ref": "e42"]).contains("No change after AXPress"))
     }
 
+    @Test func test_summary_axPressWithUnlistedChangesHasNoHint() {
+        var response = ToolResponse()
+        response.diff = EnrichedTraversalDiff(added: [], removed: [], modified: [])
+        response.method = "ax-press"
+        response.unlistedStateChanges = 3
+        #expect(!clickSummary(response, ["ref": "e42"]).contains("No change after AXPress"))
+    }
+
     @Test func test_summary_axPressWithChangeHasNoHint() {
         var response = stateChangeResponse()
         response.method = "ax-press"

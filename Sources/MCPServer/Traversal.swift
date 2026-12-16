@@ -197,7 +197,8 @@ func traverseApp(pid: pid_t, onlyVisibleElements: Bool = false) throws -> Respon
     // AppKit's list of running apps can miss a live app for a moment (seen in the live suite, about 1 run
     // in 4): the process table decides whether the app exists, AppKit only supplies the name
     let runningApp = NSRunningApplication(processIdentifier: pid)
-    guard runningApp != nil || kill(pid, 0) == 0 else { throw TraversalError.appNotFound(pid: pid) }
+    // pid > 0: kill(0, 0) and kill(-1, 0) address process groups and succeed
+    guard runningApp != nil || (pid > 0 && kill(pid, 0) == 0) else { throw TraversalError.appNotFound(pid: pid) }
     guard AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) else {
         throw TraversalError.accessibilityDenied
     }
