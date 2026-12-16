@@ -276,6 +276,9 @@ def test_tools_list(client: MCPClient) -> bool:
         "handsfree_type_and_traverse",
         "handsfree_press_key_and_traverse",
         "handsfree_scroll_and_traverse",
+        "handsfree_set_value_and_traverse",
+        "handsfree_press_ax_and_traverse",
+        "handsfree_set_selected_and_traverse",
         "handsfree_refresh_traversal",
     }
     found = {t["name"] for t in tools}
@@ -438,6 +441,134 @@ def test_press_key(client: MCPClient, pid: int) -> bool:
         return False
 
 
+def _elements(client: MCPClient, pid: int) -> list:
+    return client.call_tool("handsfree_refresh_traversal", {"pid": pid}).load_full_text()
+
+
+def _first(elements: list, role: str, text: str = "") -> Optional[dict]:
+    """First element with a frame whose role starts with `role` and whose text contains `text`."""
+    return next((e for e in elements if e["role"].startswith(role) and text in e["text"] and "width" in e), None)
+
+
+def _box(e: dict) -> dict:
+    return {"x": e["x"], "y": e["y"], "width": e["width"], "height": e["height"]}
+
+
+def test_modifiers(client: MCPClient, pid: int) -> bool:
+    """Typing after a modified key press must type, not fire shortcuts (the modifier used to stay held)."""
+    section("Test: typing after Command+A")
+    area = _first(_elements(client, pid), "AXTextArea")
+    if not area:
+        info("Skipped: no text area in this app")
+        return True
+    client.call_tool("handsfree_set_value_and_traverse", {"pid": pid, **_box(area), "value": "base"})
+    client.call_tool("handsfree_click_and_traverse", {"pid": pid, **_box(area)})
+    client.call_tool("handsfree_press_key_and_traverse", {"pid": pid, "keyName": "a", "modifierFlags": ["Command"]})
+    client.call_tool("handsfree_type_and_traverse", {"pid": pid, "text": "zq7x"})  # not a word: autocorrect leaves it alone
+    text = (_first(_elements(client, pid), "AXTextArea") or {}).get("text", "")
+    if text.lower() == "zq7x":
+        ok("Command+A then typing replaced the text")
+        return True
+    fail(f"Expected the field to hold 'zq7x', got {text!r}")
+    return False
+
+
+def test_ax_tools(client: MCPClient, pid: int) -> bool:
+    section("Test: set_value / press_ax")
+    elements = _elements(client, pid)
+    area = _first(elements, "AXTextArea")
+    toggle = _first([e for e in elements if e["in_viewport"]], "AXCheckBox")
+    if not area or not toggle:
+        info("Skipped: needs a text area and a checkbox (TextEdit)")
+        return True
+    passed = True
+    client.call_tool("handsfree_set_value_and_traverse", {"pid": pid, **_box(area), "value": "l1\nl2"})
+    text = (_first(_elements(client, pid), "AXTextArea") or {}).get("text", "")
+    if text == "l1\\nl2":
+        ok("set_value wrote two lines; the dump keeps them on one element line")
+    else:
+        fail(f"Expected the dump to show 'l1\\nl2' on one line, got {text!r}")
+        passed = False
+    for _ in range(2):  # twice: leave the toggle as it was
+        result = client.call_tool("handsfree_press_ax_and_traverse", {"pid": pid, **_box(toggle)})
+        if result.status != "success":
+            fail(f"press_ax failed: {result.raw[:200]}")
+            passed = False
+    if passed:
+        ok("press_ax succeeded")
+    return passed
+
+
+def test_invalid_modifier(client: MCPClient, pid: int) -> bool:
+    section("Test: unknown modifier is rejected")
+    result = client.call_tool("handsfree_press_key_and_traverse", {
+        "pid": pid, "keyName": "a", "modifierFlags": ["Meta"],
+    })
+    if "Unknown modifier 'Meta'" in result.raw:
+        ok("Unknown modifier rejected")
+        return True
+    fail(f"Expected an 'Unknown modifier' error, got: {result.raw[:200]}")
+    return False
+
+
+def test_browser(client: MCPClient) -> bool:
+    """Scroll direction and click auto-scroll against scripts/fixtures/long.html in Safari. Opens Safari."""
+    section("Test: scrolling in a browser (Safari)")
+    fixture = os.path.join(PROJECT_ROOT, "scripts", "fixtures", "long.html")
+    subprocess.run(["open", "-a", "Safari", fixture], check=True)
+    time.sleep(3)
+    pid = client.call_tool("handsfree_open_application_and_traverse", {"identifier": "Safari"}).pid
+
+    def line(label: str) -> Optional[dict]:
+        for _ in range(5):  # the web content is briefly missing from the tree right after a page update
+            found = _first(_elements(client, pid), "AXButton", label)
+            if found:
+                return found
+            time.sleep(0.4)
+        return None
+
+    def title() -> str:
+        script = 'tell application "Safari" to get name of front document'
+        return subprocess.run(["osascript", "-e", script], capture_output=True, text=True).stdout.strip()
+
+    window = _first(_elements(client, pid), "AXWindow")
+    center = {"pid": pid, "x": window["x"] + window["width"] // 2, "y": window["y"] + window["height"] // 2}
+    checks = []
+
+    client.call_tool("handsfree_scroll_and_traverse", {**center, "deltaY": -500})
+    time.sleep(1)
+    top = line("LINHA-005")
+    client.call_tool("handsfree_scroll_and_traverse", {**center, "deltaY": 10})
+    time.sleep(1)
+    down = line("LINHA-005")
+    checks.append(("positive deltaY scrolls down", bool(top and down and down["y"] < top["y"])))
+    client.call_tool("handsfree_scroll_and_traverse", {**center, "deltaY": -10})
+    time.sleep(1)
+    back = line("LINHA-005")
+    checks.append(("negative deltaY scrolls back up", bool(top and back and back["y"] == top["y"])))
+
+    target = line("LINHA-060")
+    client.call_tool("handsfree_click_and_traverse", {"pid": pid, **_box(target)})
+    time.sleep(0.5)
+    checks.append(("click scrolls an off-screen element into view", title() == "CLICOU-060"))
+
+    before = line("LINHA-060")
+    client.call_tool("handsfree_click_and_traverse", {"pid": pid, "x": 150, "y": 10, "pressKey": "Escape"})
+    after = line("LINHA-060")
+    checks.append(("clicking the menu bar does not scroll the page", bool(after and after["y"] == before["y"])))
+
+    last = [e for e in _elements(client, pid) if e["text"].startswith("LINHA-") and "width" in e][-1]
+    result = client.call_tool("handsfree_click_and_traverse", {"pid": pid, **_box(last)})
+    checks.append(("an unreachable target is an error, not a blind click", "Could not scroll" in result.raw))
+
+    result = client.call_tool("handsfree_scroll_and_traverse", {"pid": pid, "x": center["x"], "y": -5000, "deltaY": 3})
+    checks.append(("scrolling outside every window is an error", "outside every window" in result.raw))
+
+    for name, passed in checks:
+        (ok if passed else fail)(name)
+    return all(passed for _, passed in checks)
+
+
 def test_element_cap(client: MCPClient) -> bool:
     """Test that the 5000 element cap works by opening Finder (which has many elements)."""
     section("Test: element cap (5000 limit)")
@@ -584,8 +715,9 @@ def test_scroll(client: MCPClient, pid: int) -> bool:
 def main():
     parser = argparse.ArgumentParser(description="MCP server test client")
     parser.add_argument("--test", choices=[
-        "all", "tools", "open", "click", "refresh", "type", "press", "scroll", "cap", "visible"
-    ], default="all")
+        "all", "tools", "open", "click", "refresh", "type", "press", "scroll", "cap", "visible",
+        "modifiers", "ax", "badmod", "browser",
+    ], default="all", help="'browser' opens Safari and is not part of 'all'")
     parser.add_argument("--app", default="TextEdit",
                         help="App to open for tests (default: TextEdit)")
     parser.add_argument("--search", default=None,
@@ -651,6 +783,16 @@ def main():
                 pid = test_open_app(client, args.app)
             if pid:
                 results.append(("type", test_type(client, pid)))
+
+        for name, test in (("modifiers", test_modifiers), ("ax", test_ax_tools), ("badmod", test_invalid_modifier)):
+            if args.test in ("all", name):
+                if pid is None:
+                    pid = test_open_app(client, args.app)
+                if pid:
+                    results.append((name, test(client, pid)))
+
+        if args.test == "browser":
+            results.append(("browser", test_browser(client)))
 
         # Summary
         section("Summary")
