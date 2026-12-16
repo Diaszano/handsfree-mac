@@ -59,17 +59,29 @@ struct TraversalTests {
         #expect(store.assign(pid: 1, elements: [AXUIElementCreateApplication(102), c]) == ["e2", "e3"])
         #expect(store.element(pid: 1, id: "e1") == nil)  // only the last read is kept
         #expect(store.assign(pid: 1, elements: [a]) == ["e4"])  // gone and back: a new id, never reused
-        #expect(store.assign(pid: 2, elements: [a]) == ["e1"])  // counted per PID
+        #expect(store.assign(pid: 2, elements: [a]) == ["e5"])  // one count for every app
+    }
+
+    @MainActor @Test func test_store_idsNeverRepeatAcrossAppsOrEviction() {
+        let store = ElementStore(maxPids: 1)
+        let a = store.assign(pid: 1, elements: [AXUIElementCreateApplication(201)])
+        let b = store.assign(pid: 2, elements: [AXUIElementCreateApplication(202)])  // evicts pid 1
+        let c = store.assign(pid: 1, elements: [AXUIElementCreateApplication(203)])
+        #expect(Set(a + b + c).count == 3)
+        #expect(store.element(pid: 1, id: a[0]) == nil)
     }
 
     @MainActor @Test func test_store_evictsLeastRecentlyReadPid() {
         let store = ElementStore(maxPids: 8)
-        func read(_ pid: Int) { _ = store.assign(pid: pid_t(pid), elements: [AXUIElementCreateApplication(200)]) }
+        var ids: [Int: String] = [:]
+        func read(_ pid: Int) {
+            ids[pid] = store.assign(pid: pid_t(pid), elements: [AXUIElementCreateApplication(200)])[0]
+        }
         for pid in 1...8 { read(pid) }
         read(1)  // pid 1 is now the most recent, pid 2 the oldest
         read(9)
-        #expect(store.element(pid: 2, id: "e1") == nil)
-        for pid in [1, 3, 8, 9] { #expect(store.element(pid: pid_t(pid), id: "e1") != nil) }
+        #expect(store.element(pid: 2, id: ids[2]!) == nil)
+        for pid in [1, 3, 8, 9] { #expect(store.element(pid: pid_t(pid), id: ids[pid]!) != nil) }
     }
 
     @Test func test_elementAttributes_mapBatchedValuesByPosition() {
@@ -96,6 +108,11 @@ struct TraversalTests {
         #expect(tokens("AXSlider", value: 1_234_567) == ["value:1234567"])
         #expect(tokens("AXSlider", value: 0.5) == ["value:0.5"])
         #expect(tokens("AXSlider", value: 1.0 / 3) == ["value:0.3333"])
+    }
+
+    @MainActor @Test func test_traverseApp_pidZeroAndNegativeAreNotApps() {
+        // kill(0, 0) and kill(-1, 0) succeed: they address process groups, not an app
+        for pid: pid_t in [0, -1] { #expect(throws: TraversalError.self) { try traverseApp(pid: pid) } }
     }
 
     @MainActor @Test func test_traverseApp_unknownPidThrowsAppNotFound() {

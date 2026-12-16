@@ -58,15 +58,21 @@ struct BeforeStateTests {
 
     // Scrolled-up content first enters the window under the app's toolbar: in the window, but not clickable yet.
     @Test func test_hitIsTarget_rejectsWhatCoversTheTarget() {
-        let target = CGRect(x: 349, y: 47, width: 74, height: 19)
-        #expect(hitIsTarget(hitText: "LINHA-001", hitFrame: nil, targetText: "LINHA-001", targetFrame: target))
+        #expect(hitIsTarget(hitText: "LINHA-001", insideTarget: false, targetText: "LINHA-001"))
         // a label inside the button is still the button
-        let label = CGRect(x: 355, y: 49, width: 60, height: 15)
-        #expect(hitIsTarget(hitText: nil, hitFrame: label, targetText: "LINHA-001", targetFrame: target))
-        let toolbar = CGRect(x: 0, y: 30, width: 1080, height: 107)
-        #expect(
-            !hitIsTarget(
-                hitText: "Barra de ferramentas", hitFrame: toolbar, targetText: "LINHA-001", targetFrame: target))
-        #expect(!hitIsTarget(hitText: nil, hitFrame: toolbar, targetText: "LINHA-001", targetFrame: nil))
+        #expect(hitIsTarget(hitText: nil, insideTarget: true, targetText: "LINHA-001"))
+        #expect(!hitIsTarget(hitText: "Barra de ferramentas", insideTarget: false, targetText: "LINHA-001"))
+        // a small toolbar icon whose frame fits inside the target's rectangle is not part of the target
+        #expect(!hitIsTarget(hitText: nil, insideTarget: false, targetText: "LINHA-001"))
+    }
+
+    // With no window to scroll, a point off every display cannot be clicked: an error, not a blind click
+    @Test func test_isOnADisplay() {
+        let displays = [
+            CGRect(x: 0, y: 0, width: 1920, height: 1080), CGRect(x: -3840, y: 0, width: 3840, height: 2160),
+        ]
+        #expect(isOnADisplay(CGPoint(x: 150, y: 10), displays: displays))
+        #expect(isOnADisplay(CGPoint(x: -100, y: 2000), displays: displays))
+        #expect(!isOnADisplay(CGPoint(x: 1309, y: 200539), displays: displays))
     }
 }

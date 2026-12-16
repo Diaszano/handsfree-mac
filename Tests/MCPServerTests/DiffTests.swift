@@ -116,7 +116,7 @@ struct DiffTests {
         #expect(changes.first?.oldValue == "x:0 y:0 w:100 h:20" && changes.first?.newValue == "x:300 y:0 w:100 h:20")
         #expect(
             buildFlatTextResponse(response)
-                .contains(#"~ [AXCheckBox] "a" | frame: 'x:0 y:0 w:100 h:20' -> 'x:300 y:0 w:100 h:20'"#))
+                .contains(#"~ [AXCheckBox] "a" #e1 | frame: 'x:0 y:0 w:100 h:20' -> 'x:300 y:0 w:100 h:20'"#))
         let params = CallTool.Parameters(name: "handsfree_click_and_traverse", arguments: nil)
         let summary = buildCompactSummary(
             toolName: params.name, params: params, toolResponse: response, filepath: "/t/a.txt", fileSize: 1)
@@ -135,6 +135,55 @@ struct DiffTests {
             after: response([el("e2", "a", x: 1), el("e1", "a2", x: 200)]))
         #expect(d.modified.map(\.after.text) == ["a2"])
         #expect(d.added.map(\.id) == ["e2"])
+    }
+
+    @Test func test_diff_stateChangeWithoutAFrameIsNoise() {
+        // Items of closed menus are enabled and disabled as focus moves: hundreds of lines nobody can act on
+        func item(_ state: [String]) -> ElementData {
+            ElementData(role: "AXMenuItem", text: "Copy", id: "e1", state: state)
+        }
+        let d = diffTraversals(before: response([item([])]), after: response([item(["disabled"])]))
+        #expect(d.modified.isEmpty && d.added.isEmpty && d.removed.isEmpty)
+        #expect(d.unlistedStateChanges == 1)  // not listed, but something did change
+        let built = buildToolResponse(
+            ActionOutcome(traversalBefore: response([item([])]), traversalAfter: response([item(["disabled"])])),
+            hasDiff: true)
+        #expect(built.unlistedStateChanges == 1)
+    }
+
+    @Test func test_buildToolResponse_manyMovesAreCountedNotListed() {
+        // Content inserted above shifts a whole page: one line per element would bury the real change
+        func page(shift: Double, boxState: String) -> ResponseData {
+            response(
+                (1...12).map { el("e\($0)", "row\($0)", x: Double($0) * 200 + shift) }
+                    + [el("e99", "Wi-Fi", x: 9000 + shift, state: [boxState])])
+        }
+        let result = ActionOutcome(
+            traversalBefore: page(shift: 0, boxState: "unchecked"), traversalAfter: page(shift: 34, boxState: "checked")
+        )
+        let built = buildToolResponse(result, hasDiff: true)
+        #expect(built.movedCount == 12)
+        #expect(built.diff?.modified.map(\.after.text) == ["Wi-Fi"])  // it moved too, but it also changed
+        let text = buildFlatTextResponse(built)
+        #expect(text.contains("# 12 more elements moved (not listed)"))
+    }
+
+    @Test func test_buildToolResponse_fewMovesAreListed() {
+        let result = ActionOutcome(
+            traversalBefore: response([el("e1", "a", x: 0), el("e2", "b", x: 500)]),
+            traversalAfter: response([el("e1", "a", x: 300), el("e2", "b", x: 800)]))
+        let built = buildToolResponse(result, hasDiff: true)
+        #expect(built.movedCount == nil && built.diff?.modified.count == 2)
+    }
+
+    @Test func test_flatText_diffLinesCarryIds() {
+        let result = ActionOutcome(
+            traversalBefore: response([el("e1", "Wi-Fi", state: ["unchecked"]), el("e2", "Gone", x: 500)]),
+            traversalAfter: response([el("e1", "Wi-Fi", state: ["checked"]), el("e3", "New", x: 900)]))
+        let text = buildFlatTextResponse(buildToolResponse(result, hasDiff: true))
+        #expect(text.contains(#"~ [AXCheckBox] "Wi-Fi" #e1 | state: 'unchecked' -> 'checked'"#))
+        #expect(text.contains(#"+ [AXCheckBox] "New" x:900 y:0 w:100 h:20 #e3"#))
+        #expect(text.contains(#"- [AXCheckBox] "Gone" x:500 y:0 w:100 h:20 #e2"#))
     }
 
     @Test func test_buildToolResponse_reportsStateChange() {

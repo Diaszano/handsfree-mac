@@ -225,6 +225,8 @@ class ToolResult:
                     else:
                         el[key] = val
                 el["in_viewport"] = "visible" in rest
+                ref = re.search(r'#(e\d+)', rest)
+                el["ref"] = ref.group(1) if ref else None
                 elements.append(el)
         return elements
 
@@ -396,15 +398,9 @@ def frontmost_app() -> str:
     return subprocess.run(["lsappinfo", "info", "-only", "name", asn], capture_output=True, text=True).stdout.strip()
 
 
-def test_refresh(client: MCPClient, pid: int) -> bool:
-    section("Test: refresh_traversal")
-    front_before = frontmost_app()
-    target = subprocess.run(["lsappinfo", "info", "-only", "name", "-pid", str(pid)],
-                            capture_output=True, text=True).stdout.strip()
-    if target == front_before:
-        fail(f"Refresh target is already frontmost ({front_before}): the test cannot see a focus change")
-        return False
-    # Before and after alone would miss "activated, then restored": watch the front app during the call
+def watch_front(call):
+    """Runs `call`; returns its result and every app seen frontmost meanwhile (sampled every 50 ms).
+    Before and after alone would miss "activated, then restored"."""
     seen, done = set(), threading.Event()
 
     def watch():
@@ -414,10 +410,22 @@ def test_refresh(client: MCPClient, pid: int) -> bool:
 
     watcher = threading.Thread(target=watch, daemon=True)
     watcher.start()
-    result = client.call_tool("handsfree_refresh_traversal", {"pid": pid})
+    result = call()
     done.set()
     watcher.join()
     seen.add(frontmost_app())
+    return result, seen
+
+
+def test_refresh(client: MCPClient, pid: int) -> bool:
+    section("Test: refresh_traversal")
+    front_before = frontmost_app()
+    target = subprocess.run(["lsappinfo", "info", "-only", "name", "-pid", str(pid)],
+                            capture_output=True, text=True).stdout.strip()
+    if target == front_before:
+        fail(f"Refresh target is already frontmost ({front_before}): the test cannot see a focus change")
+        return False
+    result, seen = watch_front(lambda: client.call_tool("handsfree_refresh_traversal", {"pid": pid}))
     if seen != {front_before}:
         fail(f"Refresh touched focus: front app was {sorted(seen)} during the call, expected only {front_before}")
         return False
@@ -516,6 +524,63 @@ def test_ax_tools(client: MCPClient, pid: int) -> bool:
             passed = False
     if passed:
         ok("press_ax succeeded")
+
+    # By ref, and without taking the user's focus
+    def check(condition: bool, label: str):
+        nonlocal passed
+        (ok if condition else fail)(label)
+        passed = passed and condition
+
+    front = frontmost_app()
+    elements = _elements(client, pid)
+    area = _first(elements, "AXTextArea")
+    toggle = _first([e for e in elements if e["in_viewport"]], "AXCheckBox")
+    check(bool(area["ref"] and toggle["ref"]), f"dump lines carry ids ({area['ref']}, {toggle['ref']})")
+    result, seen = watch_front(lambda: client.call_tool(
+        "handsfree_set_value_and_traverse", {"pid": pid, "ref": area["ref"], "value": "by ref"}))
+    text = (_first(_elements(client, pid), "AXTextArea") or {}).get("text", "")
+    check(result.status == "success" and text == "by ref", f"set_value by ref wrote the text (got {text!r})")
+    check(seen == {front}, f"set_value by ref left the front app alone (saw {sorted(seen)})")
+    check(f"on #{area['ref']}" in (result.summary or ""), f"summary names the ref ({result.summary!r})")
+    for _ in range(2):
+        result, seen = watch_front(lambda: client.call_tool(
+            "handsfree_press_ax_and_traverse", {"pid": pid, "ref": "#" + toggle["ref"]}))
+        check(result.status == "success" and seen == {front},
+              f"press_ax by ref worked and left the front app alone (saw {sorted(seen)})")
+    result, seen = watch_front(lambda: client.call_tool(
+        "handsfree_press_ax_and_traverse", {"pid": pid, **_box(toggle)}))
+    check(seen == {front}, f"press_ax by coordinate left the front app alone (saw {sorted(seen)})")
+    client.call_tool("handsfree_press_ax_and_traverse", {"pid": pid, **_box(toggle)})  # put the toggle back
+    result = client.call_tool("handsfree_press_ax_and_traverse", {"pid": pid, "ref": "e999999"})
+    check("ref e999999 is not in the last read" in result.raw, "a stale ref is an error naming the ref")
+    result = client.call_tool("handsfree_set_value_and_traverse", {"pid": pid, "value": "x"})
+    check("Either 'ref' or both 'x' and 'y' must be provided" in result.raw, "no ref and no x/y is an error")
+
+    # click by ref: accessibility when the element takes AXPress, the mouse otherwise
+    def refs():
+        now = _elements(client, pid)
+        return _first(now, "AXTextArea")["ref"], _first([e for e in now if e["in_viewport"]], "AXCheckBox")["ref"]
+
+    area_ref, toggle_ref = refs()
+    for _ in range(2):  # twice: leave the toggle as it was
+        result, seen = watch_front(lambda: client.call_tool(
+            "handsfree_click_and_traverse", {"pid": pid, "ref": toggle_ref}))
+        check("method: ax-press" in result.raw and seen == {front},
+              f"click by ref on a checkbox presses it without taking focus (saw {sorted(seen)})")
+    result = client.call_tool("handsfree_click_and_traverse", {"pid": pid, "ref": area_ref})
+    check("method: synthetic-click" in result.raw, "click by ref on a text area (no AXPress) uses the mouse")
+    # A bad argument must fail the call before anything is pressed: the retry would press twice
+    def toggle_state() -> str:
+        now = client.call_tool("handsfree_refresh_traversal", {"pid": pid})
+        return next((l for l in open(now.file).read().splitlines() if l.rstrip().endswith("#" + toggle_ref)), "")
+
+    area_ref, toggle_ref = refs()
+    state = toggle_state()
+    result = client.call_tool("handsfree_click_and_traverse", {
+        "pid": pid, "ref": toggle_ref, "pressKey": "a", "pressKeyModifiers": ["Bogus"]})
+    check("Bogus" in result.raw and toggle_state() == state, "a bad modifier fails the click before it presses")
+    result = client.call_tool("handsfree_click_and_traverse", {"pid": pid, "ref": toggle_ref, "doubleClick": True})
+    check("method: synthetic-click" in result.raw, "a double click by ref uses the mouse")
     return passed
 
 
@@ -654,7 +719,8 @@ def test_browser(client: MCPClient) -> bool:
     diff = open(toggled.file).read() if toggled and toggled.file else ""
     checks.append(("ticking a checkbox shows as a state change in the diff",
                    any(l.startswith("~") and "state: 'unchecked' -> 'checked'" in l for l in diff.splitlines())))
-    checks.append(("the summary lists the state change", "'unchecked' -> 'checked'" in (toggled.raw if toggled else "")))
+    checks.append(("the summary lists the state change",
+                   bool(toggled and re.search(r"state: '(\w+ )*unchecked' -> '(\w+ )*checked'", toggled.raw))))
 
     loader = line("CARREGAR")
     result = client.call_tool("handsfree_click_and_traverse", {"pid": pid, **_box(loader), "waitFor": "CARREGADO"})
@@ -700,6 +766,52 @@ def test_browser(client: MCPClient) -> bool:
     far = {"pid": pid, "x": center["x"], "y": center["y"] + 200000}
     result = client.call_tool("handsfree_click_and_traverse", far)
     checks.append(("an unreachable target is an error, not a blind click", "Could not scroll" in result.raw))
+
+    # By ref: pressed through accessibility, with Safari in the background
+    def click(args: dict):
+        return client.call_tool("handsfree_click_and_traverse", {"pid": pid, **args})
+
+    def went(result, old: str, new: str) -> bool:
+        """The diff has the checkbox going from `old` to `new`, whatever other tokens (focused) ride along.
+        Read from the file: the summary keeps three changes, and activating Safari alone can fill them."""
+        diff = open(result.file).read() if result.file else result.raw
+        return bool(re.search(rf"ESTADO.*state: '(\w+ )*{old}' -> '(\w+ )*{new}'", diff))
+
+    def to_background() -> str:
+        subprocess.run(["osascript", "-e", 'tell application "Finder" to activate'], check=True)
+        time.sleep(0.7)
+        return frontmost_app()
+
+    reload_page = subprocess.run(["osascript", "-e", reload], check=True)
+    time.sleep(2)
+    click({**_box(line("ESTADO", "AXCheckBox"))})  # tick it with the mouse, as at the start of the test
+    front = to_background()
+    box = line("ESTADO", "AXCheckBox")
+    pressed, seen = watch_front(lambda: click({"ref": box["ref"]}))
+    checks.append((f"click by ref presses through accessibility ({pressed.summary!r})",
+                   "method: ax-press" in pressed.raw and went(pressed, "checked", "unchecked")))
+    checks.append((f"click by ref leaves the front app alone (saw {sorted(seen)})", seen == {front}))
+    checks.append(("the summary names the clicked element", f"Clicked #{box['ref']} [AXCheckBox" in pressed.raw))
+    forced = click({"ref": line("ESTADO", "AXCheckBox")["ref"], "synthetic": True})
+    checks.append(("synthetic: true clicks with the mouse",
+                   "method: synthetic-click" in forced.raw and went(forced, "unchecked", "checked")))
+    front = to_background()
+    by_text, seen = watch_front(lambda: click({"element": "ESTADO", "role": "AXCheckBox"}))
+    checks.append((f"click by element text presses through accessibility too ({by_text.summary!r})",
+                   "method: ax-press" in by_text.raw and went(by_text, "checked", "unchecked")
+                   and seen == {front}))
+    click({"ref": line("ESTADO", "AXCheckBox")["ref"]})  # leave it ticked, as the checks above found it
+    # Click a field by ref and type in the same call: the text must land in the field, in Safari
+    front = to_background()
+    field = line("CAMPO", "AXTextField")  # by label: the first text field of Safari is its address bar
+    typed = click({"ref": field["ref"], "text": "abc123"}) if field else None
+    value = (line("CAMPO", "AXTextField") or {}).get("text", "")
+    checks.append((f"click by ref then text types into the page's field ({typed.raw.split('summary:')[-1][:90] if typed else 'no field'!r}, field now {value!r})",
+                   "abc123" in value))
+    checks.append((f"the user's app is in front again afterwards (now {frontmost_app()})", frontmost_app() == front))
+    stale = click({"ref": "e999999"})
+    checks.append(("a stale ref is an error, nothing is clicked", "ref e999999 is not in the last read" in stale.raw))
+
 
     result = client.call_tool("handsfree_scroll_and_traverse", {"pid": pid, "x": center["x"], "y": -5000, "deltaY": 3})
     checks.append(("scrolling outside every window is an error", "outside every window" in result.raw))

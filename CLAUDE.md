@@ -38,9 +38,11 @@ MCP tool responses are saved as flat text files to a private per-user directory,
 - Screenshot path appears as `screenshot: $TMPDIR/handsfree-mac/<timestamp>_<tool>.png` in the summary
 - To find specific elements: `grep -n "AXButton" <file from summary>`
 - To get coordinates for an element: `grep "search text" <file from summary>`
-- Each line is one element: `[AXButton (button)] "Open" x:680 y:520 w:80 h:30 visible`
+- Each line is one element: `[AXButton (button)] "Open" x:680 y:520 w:80 h:30 visible #e42`
 - State tokens follow `visible`, only when not default: disabled, focused, selected, checked, unchecked, mixed, expanded, value:N. A state change shows in a diff as `~ [AXCheckBox] "Wi-Fi" | state: 'unchecked' -> 'checked'`
-- Diff lines use prefixes: `+` added, `-` removed, `~` modified
+- Each line ends with the element's id, `#e42`: pass it as `ref` to click, press_ax, set_value and set_selected instead of coordinates. It names the element itself, wherever it has moved. A ref lasts while the element keeps appearing in the app's reads; a stale one is an error that asks for a new read.
+- With `ref` or `element`, a click goes through the accessibility API when the element takes AXPress, without taking the user's focus or moving the pointer; the summary's `method:` line says `ax-press` or `synthetic-click`, and `synthetic: true` forces a mouse click. press_ax, set_value and set_selected never activate the app.
+- Diff lines use prefixes: `+` added, `-` removed, `~` modified. When more than 10 elements only moved, a diff gives their count instead of listing them.
 - Don't read entire files into context — use targeted grep searches
 - For diffs, the summary includes counts of added/removed/modified elements and up to 3 notable text changes
 

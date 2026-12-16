@@ -30,7 +30,8 @@ struct ToolSchemaTests {
     @Test func test_tools_requiredUnchanged() {
         #expect(required(clickTool) == ["pid"])
         #expect(required(scrollTool) == ["pid", "x", "y", "deltaY"])
-        #expect(required(setValueTool) == ["pid", "x", "y", "value"])
+        #expect(required(setValueTool) == ["pid", "value"])  // x/y or ref, checked by the handler
+        #expect(required(pressAXTool) == ["pid"] && required(setSelectedTool) == ["pid"])
         #expect(required(openAppTool) == ["identifier"])
         #expect(required(pressKeyTool) == ["pid", "keyName"])
         #expect(required(dragTool) == ["pid", "fromX", "fromY", "toX", "toY"])

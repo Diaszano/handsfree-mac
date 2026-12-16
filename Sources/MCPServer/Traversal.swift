@@ -61,15 +61,17 @@ func stateTokens(role: String, enabled: Bool?, focused: Bool?, selected: Bool?, 
 }
 
 /// The elements of the last read of each app, by id. An element the app still holds keeps its id from one
-/// read to the next; an id is never given to another element of the same app.
+/// read to the next; an id is never given to another element while the server runs, so an old id cannot name
+/// a different element after its app left the store or its PID was reused.
 @MainActor
 final class ElementStore {
     static let shared = ElementStore()
 
     private struct AppElements {
-        var nextNumber = 1
         var ids: [AXUIElement: String] = [:]
     }
+
+    private var nextNumber = 1
 
     private let maxPids: Int
     private var apps: [pid_t: AppElements] = [:]
@@ -88,8 +90,8 @@ final class ElementStore {
                 current[element] = id
                 return id
             }
-            let id = "e\(app.nextNumber)"
-            app.nextNumber += 1
+            let id = "e\(nextNumber)"
+            nextNumber += 1
             current[element] = id
             return id
         }
@@ -192,9 +194,11 @@ struct ElementAttributes {
 @MainActor
 func traverseApp(pid: pid_t, onlyVisibleElements: Bool = false) throws -> ResponseData {
     let start = Date()
-    guard let runningApp = NSRunningApplication(processIdentifier: pid) else {
-        throw TraversalError.appNotFound(pid: pid)
-    }
+    // AppKit's list of running apps can miss a live app for a moment (seen in the live suite, about 1 run
+    // in 4): the process table decides whether the app exists, AppKit only supplies the name
+    let runningApp = NSRunningApplication(processIdentifier: pid)
+    // pid > 0: kill(0, 0) and kill(-1, 0) address process groups and succeed
+    guard runningApp != nil || (pid > 0 && kill(pid, 0) == 0) else { throw TraversalError.appNotFound(pid: pid) }
     guard AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) else {
         throw TraversalError.accessibilityDenied
     }
@@ -290,6 +294,6 @@ func traverseApp(pid: pid_t, onlyVisibleElements: Bool = false) throws -> Respon
     statistics.count = elements.count
 
     return ResponseData(
-        app_name: runningApp.localizedName ?? "App (PID: \(pid))", elements: elements, stats: statistics,
+        app_name: runningApp?.localizedName ?? "App (PID: \(pid))", elements: elements, stats: statistics,
         processing_time_seconds: String(format: "%.2f", Date().timeIntervalSince(start)))
 }
