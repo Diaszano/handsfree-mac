@@ -225,6 +225,8 @@ class ToolResult:
                     else:
                         el[key] = val
                 el["in_viewport"] = "visible" in rest
+                ref = re.search(r'#(e\d+)', rest)
+                el["ref"] = ref.group(1) if ref else None
                 elements.append(el)
         return elements
 
@@ -396,15 +398,9 @@ def frontmost_app() -> str:
     return subprocess.run(["lsappinfo", "info", "-only", "name", asn], capture_output=True, text=True).stdout.strip()
 
 
-def test_refresh(client: MCPClient, pid: int) -> bool:
-    section("Test: refresh_traversal")
-    front_before = frontmost_app()
-    target = subprocess.run(["lsappinfo", "info", "-only", "name", "-pid", str(pid)],
-                            capture_output=True, text=True).stdout.strip()
-    if target == front_before:
-        fail(f"Refresh target is already frontmost ({front_before}): the test cannot see a focus change")
-        return False
-    # Before and after alone would miss "activated, then restored": watch the front app during the call
+def watch_front(call):
+    """Runs `call`; returns its result and every app seen frontmost meanwhile (sampled every 50 ms).
+    Before and after alone would miss "activated, then restored"."""
     seen, done = set(), threading.Event()
 
     def watch():
@@ -414,10 +410,22 @@ def test_refresh(client: MCPClient, pid: int) -> bool:
 
     watcher = threading.Thread(target=watch, daemon=True)
     watcher.start()
-    result = client.call_tool("handsfree_refresh_traversal", {"pid": pid})
+    result = call()
     done.set()
     watcher.join()
     seen.add(frontmost_app())
+    return result, seen
+
+
+def test_refresh(client: MCPClient, pid: int) -> bool:
+    section("Test: refresh_traversal")
+    front_before = frontmost_app()
+    target = subprocess.run(["lsappinfo", "info", "-only", "name", "-pid", str(pid)],
+                            capture_output=True, text=True).stdout.strip()
+    if target == front_before:
+        fail(f"Refresh target is already frontmost ({front_before}): the test cannot see a focus change")
+        return False
+    result, seen = watch_front(lambda: client.call_tool("handsfree_refresh_traversal", {"pid": pid}))
     if seen != {front_before}:
         fail(f"Refresh touched focus: front app was {sorted(seen)} during the call, expected only {front_before}")
         return False
@@ -516,6 +524,37 @@ def test_ax_tools(client: MCPClient, pid: int) -> bool:
             passed = False
     if passed:
         ok("press_ax succeeded")
+
+    # By ref, and without taking the user's focus
+    def check(condition: bool, label: str):
+        nonlocal passed
+        (ok if condition else fail)(label)
+        passed = passed and condition
+
+    front = frontmost_app()
+    elements = _elements(client, pid)
+    area = _first(elements, "AXTextArea")
+    toggle = _first([e for e in elements if e["in_viewport"]], "AXCheckBox")
+    check(bool(area["ref"] and toggle["ref"]), f"dump lines carry ids ({area['ref']}, {toggle['ref']})")
+    result, seen = watch_front(lambda: client.call_tool(
+        "handsfree_set_value_and_traverse", {"pid": pid, "ref": area["ref"], "value": "by ref"}))
+    text = (_first(_elements(client, pid), "AXTextArea") or {}).get("text", "")
+    check(result.status == "success" and text == "by ref", f"set_value by ref wrote the text (got {text!r})")
+    check(seen == {front}, f"set_value by ref left the front app alone (saw {sorted(seen)})")
+    check(f"on #{area['ref']}" in (result.summary or ""), f"summary names the ref ({result.summary!r})")
+    for _ in range(2):
+        result, seen = watch_front(lambda: client.call_tool(
+            "handsfree_press_ax_and_traverse", {"pid": pid, "ref": "#" + toggle["ref"]}))
+        check(result.status == "success" and seen == {front},
+              f"press_ax by ref worked and left the front app alone (saw {sorted(seen)})")
+    result, seen = watch_front(lambda: client.call_tool(
+        "handsfree_press_ax_and_traverse", {"pid": pid, **_box(toggle)}))
+    check(seen == {front}, f"press_ax by coordinate left the front app alone (saw {sorted(seen)})")
+    client.call_tool("handsfree_press_ax_and_traverse", {"pid": pid, **_box(toggle)})  # put the toggle back
+    result = client.call_tool("handsfree_press_ax_and_traverse", {"pid": pid, "ref": "e999999"})
+    check("ref e999999 is not in the last read" in result.raw, "a stale ref is an error naming the ref")
+    result = client.call_tool("handsfree_set_value_and_traverse", {"pid": pid, "value": "x"})
+    check("Either 'ref' or both 'x' and 'y' must be provided" in result.raw, "no ref and no x/y is an error")
     return passed
 
 

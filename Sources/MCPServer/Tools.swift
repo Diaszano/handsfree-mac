@@ -34,6 +34,11 @@ private func schema(_ properties: [String: Value], required: [String]) -> Value 
 
 private let pidProperty = property("integer", "PID of the target app.")
 
+private let refProperty = property(
+    "string",
+    "Optional. Element id from the dump (e.g. \"e42\", the #e42 at the end of a line). Preferred over x/y: it names the element itself, wherever it is now."
+)
+
 /// x/y/width/height; `verb` says what the tool does at the element center when width and height are given.
 private func pointProperties(_ verb: String, xyNote: String = "Top-left of the element, from the dump.") -> [String:
     Value]
@@ -45,6 +50,8 @@ private func pointProperties(_ verb: String, xyNote: String = "Top-left of the e
         "height": property("number", "Optional. With width, \(verb) the center (x+width/2, y+height/2)."),
     ]
 }
+
+private let xyUnlessRef = "Top-left of the element, from the dump. Required unless `ref` is given."
 
 private func modifiersProperty(_ when: String) -> Value {
     .object([
@@ -159,9 +166,9 @@ let setValueTool = Tool(
         "Writes a string into the AX element under x/y via kAXValueAttribute, bypassing the input event tap. Use when typing fails (Catalyst right-pane fields, secure-input contexts).",
     inputSchema: withCommonProperties(
         schema(
-            ["pid": pidProperty, "value": property("string", "String to write into the element.")]
-                .merging(pointProperties("the hit-test uses")) { a, _ in a },
-            required: ["pid", "x", "y", "value"]))
+            ["pid": pidProperty, "ref": refProperty, "value": property("string", "String to write into the element.")]
+                .merging(pointProperties("the hit-test uses", xyNote: xyUnlessRef)) { a, _ in a },
+            required: ["pid", "value"]))
 )
 
 let pressAXTool = Tool(
@@ -170,8 +177,9 @@ let pressAXTool = Tool(
         "Performs kAXPressAction on the AX element under x/y. Use when a synthetic click is dropped (Catalyst right-pane buttons, sandboxed apps); often the only way to actuate buttons there.",
     inputSchema: withCommonProperties(
         schema(
-            ["pid": pidProperty].merging(pointProperties("the hit-test uses")) { a, _ in a },
-            required: ["pid", "x", "y"]))
+            ["pid": pidProperty, "ref": refProperty]
+                .merging(pointProperties("the hit-test uses", xyNote: xyUnlessRef)) { a, _ in a },
+            required: ["pid"]))
 )
 
 let setSelectedTool = Tool(
@@ -180,9 +188,12 @@ let setSelectedTool = Tool(
         "Sets kAXSelectedAttribute on the AX element under x/y. For table rows, sidebar and outline entries that expose AXSelected but no AXPress action (where a click is dropped and press_ax fails with kAXErrorActionUnsupported).",
     inputSchema: withCommonProperties(
         schema(
-            ["pid": pidProperty, "selected": property("boolean", "Optional. true (default) selects, false deselects.")]
-                .merging(pointProperties("the hit-test uses")) { a, _ in a },
-            required: ["pid", "x", "y"]))
+            [
+                "pid": pidProperty, "ref": refProperty,
+                "selected": property("boolean", "Optional. true (default) selects, false deselects."),
+            ]
+            .merging(pointProperties("the hit-test uses", xyNote: xyUnlessRef)) { a, _ in a },
+            required: ["pid"]))
 )
 
 let dragTool = Tool(

@@ -93,6 +93,23 @@ struct SummaryTests {
         #expect(formatElementLine(e) == #" [AXCheckBox] "Wi-Fi" x:1 y:2 w:3 h:4 visible disabled checked"#)
     }
 
+    @Test func test_summary_axToolsNameTheRef() {
+        func summary(_ tool: String, _ arguments: [String: Value]) -> String {
+            let params = CallTool.Parameters(name: tool, arguments: arguments)
+            return buildCompactSummary(
+                toolName: tool, params: params, toolResponse: ToolResponse(), filepath: "/t/a.txt", fileSize: 1)
+        }
+        #expect(summary("handsfree_press_ax_and_traverse", ["ref": "#e42"]).contains("summary: AX pressed #e42."))
+        #expect(
+            summary("handsfree_set_value_and_traverse", ["ref": "e42", "value": "hi"])
+                .contains("summary: AX set value 'hi' on #e42."))
+        #expect(
+            summary("handsfree_set_selected_and_traverse", ["ref": "e42"])
+                .contains("summary: AX set selected=true on #e42."))
+        #expect(
+            summary("handsfree_press_ax_and_traverse", ["x": 1, "y": 2]).contains("AX pressed element at (1,2)."))
+    }
+
     @Test func test_formatElementLine_idIsLast() {
         let e = EnrichedElementData(
             role: "AXCheckBox", text: "Wi-Fi", x: 1, y: 2, width: 3, height: 4, in_viewport: true, state: ["checked"],

@@ -101,6 +101,11 @@ func hitPoint(from args: [String: Value]?) throws -> CGPoint {
     return CGPoint(x: x, y: y)
 }
 
+/// "on #e42" when the call named its target by ref.
+func refTarget(_ args: [String: Value]?) -> String? {
+    (args?["ref"]?.stringValue).map { "on #\(normalizeRef($0))" }
+}
+
 /// x/y for summary text; missing or invalid values read as 0.
 func optionalPoint(from args: [String: Value]?) -> (x: Int, y: Int) {
     let x = (try? getOptionalDouble(from: args, key: "x")) ?? nil
@@ -220,6 +225,101 @@ func runStep(_ action: PrimaryAction, options: ActionOptions, before: Bool, afte
         (outcome.traversalAfter, outcome.traversalAfterError) = read(outcome.traversalPid)
     }
     return outcome
+}
+
+/// What an accessibility tool does to its target.
+enum AXOperation: Sendable {
+    case press
+    case setValue(String)
+    case setSelected(Bool)
+}
+
+/// An action done through the accessibility API alone: no mouse, no keyboard, so no need to activate the app.
+/// The target is `ref` (an id from the dump) or, without one, the element under `point`.
+struct AXRequest: Sendable {
+    let pid: pid_t
+    let ref: String?
+    let point: CGPoint?
+    let operation: AXOperation
+}
+
+func makeAXRequest(from args: [String: Value]?, pid: pid_t, operation: AXOperation) throws -> AXRequest {
+    if let ref = args?["ref"]?.stringValue, !ref.isEmpty {
+        return AXRequest(pid: pid, ref: normalizeRef(ref), point: nil, operation: operation)
+    }
+    guard try getOptionalDouble(from: args, key: "x") != nil, try getOptionalDouble(from: args, key: "y") != nil
+    else { throw MCPError.invalidParams("Either 'ref' or both 'x' and 'y' must be provided") }
+    return AXRequest(pid: pid, ref: nil, point: try hitPoint(from: args), operation: operation)
+}
+
+/// Reads the tree, performs the request, waits for the app to settle, reads again. Throws before acting when
+/// the ref is stale or its element does not take the operation.
+@MainActor
+func runAXRequest(_ request: AXRequest, options: ActionOptions) async throws -> ActionOutcome {
+    // Resolved before any read: a read replaces the set of elements the store holds
+    var target: AXUIElement?
+    if let ref = request.ref {
+        let element = try resolveRef(pid: request.pid, ref: ref)
+        let (levels, what, accepts): (Int, String, (AXUIElement) -> Bool) =
+            switch request.operation {
+            case .press: (2, "AXPress", acceptsPress)
+            case .setValue: (2, "AXValue", { isSettable($0, kAXValueAttribute) })
+            case .setSelected: (5, "AXSelected", { isSettable($0, kAXSelectedAttribute) })
+            }
+        target = nearestAccepting(element, maxLevels: levels, parent: axParent, accepts: accepts)
+        guard target != nil else { throw RefError.notAccepted(ref: ref, what: what) }
+    }
+    var outcome = ActionOutcome(traversalPid: request.pid)
+    func read() -> (ResponseData?, String?) {
+        do {
+            return (try traverseApp(pid: request.pid, onlyVisibleElements: options.onlyVisibleElements), nil)
+        } catch {
+            return (nil, error.localizedDescription)
+        }
+    }
+    (outcome.traversalBefore, outcome.traversalBeforeError) = read()
+    outcome.primaryActionError = performAX(request, on: target)
+    let settle = clampedSeconds(options.delayAfterAction, default: 0.2, in: 0...10)
+    try? await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
+    (outcome.traversalAfter, outcome.traversalAfterError) = read()
+    return outcome
+}
+
+/// The error message, or nil when the app accepted the operation.
+@MainActor
+private func performAX(_ request: AXRequest, on target: AXUIElement?) -> String? {
+    if let target, let ref = request.ref {
+        func failure(_ error: AXError, _ what: String) -> String? {
+            error == .success ? nil : "\(what) failed on ref \(ref): AXError \(error.rawValue)"
+        }
+        switch request.operation {
+        case .press:
+            switch axPress(target) {
+            case .pressed: return nil
+            case .stale: return RefError.stale(ref: ref, pid: request.pid).localizedDescription
+            case .unsupported: return RefError.notAccepted(ref: ref, what: "AXPress").localizedDescription
+            case .ambiguous(let error): return "AXPress failed on ref \(ref): \(error)"
+            }
+        case .setValue(let value): return failure(axSetValue(target, value), "Setting AXValue")
+        case .setSelected(let selected): return failure(axSetSelected(target, selected), "Setting AXSelected")
+        }
+    }
+    guard let point = request.point else { return "No target" }
+    // Straight to the SDK's AX functions: its performAction would activate the app first
+    do {
+        switch request.operation {
+        case .press: try pressAccessibilityElement(pid: request.pid, at: point)
+        case .setValue(let value):
+            // The SDK logs the value it writes
+            silenceStderr()
+            defer { restoreStderr() }
+            try setAccessibilityValue(pid: request.pid, at: point, value: value)
+        case .setSelected(let selected): try setAccessibilitySelected(pid: request.pid, at: point, selected: selected)
+        }
+        return nil
+    } catch {
+        return error.localizedDescription
+    }
 }
 
 /// A key posted with modifier flags leaves them held in the HID event state, so later typing would arrive as
@@ -1239,18 +1339,20 @@ func buildCompactSummary(
         let value = params.arguments?["value"]?.stringValue ?? ""
         let truncatedValue = truncate(value, maxLen: 40)
         let diffSummary = buildDiffSummary(toolResponse.diff)
-        summaryLine = "AX set value '\(truncatedValue)' at (\(x),\(y)). \(diffSummary)"
+        summaryLine =
+            "AX set value '\(truncatedValue)' \(refTarget(params.arguments) ?? "at (\(x),\(y))"). \(diffSummary)"
 
     case "handsfree_press_ax_and_traverse":
         let (x, y) = optionalPoint(from: params.arguments)
         let diffSummary = buildDiffSummary(toolResponse.diff)
-        summaryLine = "AX pressed element at (\(x),\(y)). \(diffSummary)"
+        let target = (params.arguments?["ref"]?.stringValue).map { "#\(normalizeRef($0))" } ?? "element at (\(x),\(y))"
+        summaryLine = "AX pressed \(target). \(diffSummary)"
 
     case "handsfree_set_selected_and_traverse":
         let (x, y) = optionalPoint(from: params.arguments)
         let sel = params.arguments?["selected"]?.boolValue ?? true
         let diffSummary = buildDiffSummary(toolResponse.diff)
-        summaryLine = "AX set selected=\(sel) at (\(x),\(y)). \(diffSummary)"
+        summaryLine = "AX set selected=\(sel) \(refTarget(params.arguments) ?? "at (\(x),\(y))"). \(diffSummary)"
 
     default:
         summaryLine = "Tool \(toolName) completed."
@@ -2066,6 +2168,9 @@ func setupAndStartServer() async throws -> Server {
             // Traversal taken to find a clicked `element`; reused as the diff's before-state
             var searchTraversal: ResponseData?
 
+            // Set by the tools that act through the accessibility API alone
+            var axRequest: AXRequest?
+
             // A drag is posted by the server itself (the SDK has none), after the app is activated
             var dragRequest: (from: CGPoint, to: CGPoint, duration: Double)?
 
@@ -2228,10 +2333,10 @@ func setupAndStartServer() async throws -> Server {
                 guard let reqPid = pidForOptions else {
                     throw MCPError.invalidParams("Missing required 'pid' for set value tool")
                 }
-                let point = try hitPoint(from: params.arguments)
                 let value = try getRequiredString(from: params.arguments, key: "value")
-                lastClickPoint = point
-                primaryAction = .input(action: .axSetValue(point: point, value: value, pid: reqPid))
+                axRequest = try makeAXRequest(from: params.arguments, pid: reqPid, operation: .setValue(value))
+                lastClickPoint = axRequest?.point
+                primaryAction = .traverseOnly
                 options.pidForTraversal = reqPid
                 options.traverseBefore = true
                 hasDiff = true
@@ -2240,9 +2345,9 @@ func setupAndStartServer() async throws -> Server {
                 guard let reqPid = pidForOptions else {
                     throw MCPError.invalidParams("Missing required 'pid' for AX press tool")
                 }
-                let point = try hitPoint(from: params.arguments)
-                lastClickPoint = point
-                primaryAction = .input(action: .axPress(point: point, pid: reqPid))
+                axRequest = try makeAXRequest(from: params.arguments, pid: reqPid, operation: .press)
+                lastClickPoint = axRequest?.point
+                primaryAction = .traverseOnly
                 options.pidForTraversal = reqPid
                 options.traverseBefore = true
                 hasDiff = true
@@ -2251,10 +2356,10 @@ func setupAndStartServer() async throws -> Server {
                 guard let reqPid = pidForOptions else {
                     throw MCPError.invalidParams("Missing required 'pid' for set selected tool")
                 }
-                let point = try hitPoint(from: params.arguments)
                 let selected = try getOptionalBool(from: params.arguments, key: "selected") ?? true
-                lastClickPoint = point
-                primaryAction = .input(action: .axSetSelected(point: point, selected: selected, pid: reqPid))
+                axRequest = try makeAXRequest(from: params.arguments, pid: reqPid, operation: .setSelected(selected))
+                lastClickPoint = axRequest?.point
+                primaryAction = .traverseOnly
                 options.pidForTraversal = reqPid
                 options.traverseBefore = true
                 hasDiff = true
@@ -2304,7 +2409,8 @@ func setupAndStartServer() async throws -> Server {
             }
 
             // --- Determine if this tool is disruptive (takes over input/focus) ---
-            let isDisruptive = params.name != refreshTool.name
+            // An accessibility-only action posts no input: like a read, it leaves the user's focus alone
+            let isDisruptive = params.name != refreshTool.name && axRequest == nil
 
             // --- Save focus and cursor, and engage the input guard, before disruptive actions ---
             // A refresh only reads the tree, which activates nothing, so it has nothing to put back.
@@ -2397,7 +2503,13 @@ func setupAndStartServer() async throws -> Server {
             // --- Execute the Action using MacosUseSDK ---
             if searchTraversal != nil { options.traverseBefore = false }
             var actionResult: ActionOutcome
-            if additionalActions.isEmpty {
+            if let axRequest {
+                do {
+                    actionResult = try await runAXRequest(axRequest, options: options)
+                } catch let error as RefError {
+                    throw MCPError.invalidParams(error.localizedDescription)
+                }
+            } else if additionalActions.isEmpty {
                 // Normal single-action path
                 actionResult = await runStep(
                     primaryAction, options: options, before: options.traverseBefore, after: options.traverseAfter)
@@ -2501,7 +2613,8 @@ func setupAndStartServer() async throws -> Server {
 
             // --- Detect cross-app handoff ---
             // After diff-based actions, check if a different app became frontmost
-            if isInputAction, let originalPid = options.pidForTraversal {
+            // Only a call that activated its app expects it in front; otherwise the user's own app is there
+            if isInputAction, isDisruptive, let originalPid = options.pidForTraversal {
                 if let newPid = frontmostAfterAction?.processIdentifier, newPid != originalPid {
                     let frontmostName = frontmostAfterAction?.localizedName ?? "Unknown"
                     fputs(
