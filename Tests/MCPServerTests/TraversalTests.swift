@@ -118,6 +118,27 @@ struct TraversalTests {
         #expect(treeSettled(counts: [12, 13, 189, 189]))
     }
 
+    // macOS grants permissions to the app at the top of the process chain (the terminal, the editor)
+    @Test func test_hostAppName() {
+        #expect(
+            hostAppName(ancestors: [("zsh", false), ("claude", false), ("WezTerm", true), ("launchd", false)])
+                == "WezTerm")
+        #expect(hostAppName(ancestors: [("node", false), ("launchd", false)]) == "node")
+        #expect(hostAppName(ancestors: []) == "this process")
+    }
+
+    @Test func test_permissionTexts() {
+        #expect(
+            TraversalError.accessibilityDenied(app: "WezTerm").localizedDescription
+                == #"Accessibility access is denied for "WezTerm". Grant it in System Settings > Privacy & Security > Accessibility, then restart WezTerm."#
+        )
+        #expect(screenRecordingNote(granted: true, app: "WezTerm") == nil)
+        #expect(
+            screenRecordingNote(granted: false, app: "WezTerm")
+                == #"unavailable — Screen Recording is not granted to "WezTerm" (System Settings > Privacy & Security > Screen Recording; restart "WezTerm" afterwards)"#
+        )
+    }
+
     @Test func test_preparedApps_firstTimeOnlyAndBounded() {
         let apps = PreparedApps(maxPids: 2)
         #expect(apps.insert(1))

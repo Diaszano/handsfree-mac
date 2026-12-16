@@ -2,15 +2,15 @@ import AppKit
 import ApplicationServices
 
 enum TraversalError: Error, LocalizedError {
-    case accessibilityDenied
+    case accessibilityDenied(app: String)
     case appNotFound(pid: pid_t)
     case appNotResponding(pid: pid_t)
 
     var errorDescription: String? {
         switch self {
-        case .accessibilityDenied:
+        case .accessibilityDenied(let app):
             return
-                "Accessibility access is denied. Please grant permissions in System Settings > Privacy & Security > Accessibility."
+                "Accessibility access is denied for \"\(app)\". Grant it in System Settings > Privacy & Security > Accessibility, then restart \(app)."
         case .appNotFound(let pid):
             return "No running application found with PID \(pid)."
         case .appNotResponding(let pid):
@@ -209,6 +209,33 @@ func traverseApp(pid: pid_t, onlyVisibleElements: Bool = false) throws -> Respon
     return response
 }
 
+/// The app macOS asks permissions for: the first regular app up the server's process chain (the terminal,
+/// the editor), else the direct parent. A guess: the system keeps its own record of who is responsible.
+func hostAppName(ancestors: [(name: String, isRegularApp: Bool)]) -> String {
+    (ancestors.first { $0.isRegularApp } ?? ancestors.first)?.name ?? "this process"
+}
+
+func hostAppName() -> String {
+    var ancestors: [(name: String, isRegularApp: Bool)] = []
+    var pid = getppid()
+    while pid > 1, ancestors.count < 20 {
+        var info = proc_bsdinfo()
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.size)) > 0 else { break }
+        let app = NSRunningApplication(processIdentifier: pid)
+        let name = withUnsafeBytes(of: info.pbi_name) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        ancestors.append((app?.localizedName ?? name, app?.activationPolicy == .regular))
+        pid = pid_t(info.pbi_ppid)
+    }
+    return hostAppName(ancestors: ancestors)
+}
+
+/// What the summary says in place of a screenshot path when macOS would hand back an empty image.
+func screenRecordingNote(granted: Bool, app: String) -> String? {
+    granted
+        ? nil
+        : "unavailable — Screen Recording is not granted to \"\(app)\" (System Settings > Privacy & Security > Screen Recording; restart \"\(app)\" afterwards)"
+}
+
 /// True once the tree grew past its first size and two reads in a row agree.
 func treeSettled(counts: [Int]) -> Bool {
     guard let first = counts.first, let last = counts.last, counts.count >= 2 else { return false }
@@ -258,7 +285,7 @@ private func readAppTree(pid: pid_t, onlyVisibleElements: Bool) throws -> Respon
     // pid > 0: kill(0, 0) and kill(-1, 0) address process groups and succeed
     guard runningApp != nil || (pid > 0 && kill(pid, 0) == 0) else { throw TraversalError.appNotFound(pid: pid) }
     guard AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) else {
-        throw TraversalError.accessibilityDenied
+        throw TraversalError.accessibilityDenied(app: hostAppName())
     }
     let appElement = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(appElement, 5.0)

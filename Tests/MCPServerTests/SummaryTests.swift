@@ -110,6 +110,14 @@ struct SummaryTests {
             summary("handsfree_press_ax_and_traverse", ["x": 1, "y": 2]).contains("AX pressed element at (1,2)."))
     }
 
+    @Test func test_summary_screenshotNoteStandsInForThePath() {
+        let params = CallTool.Parameters(name: "handsfree_refresh_traversal", arguments: [:])
+        let summary = buildCompactSummary(
+            toolName: params.name, params: params, toolResponse: ToolResponse(), filepath: "/t/a.txt", fileSize: 1,
+            screenshotNote: "unavailable — why")
+        #expect(summary.contains("screenshot: unavailable — why"))
+    }
+
     private func menuSummary(_ response: ToolResponse) -> String {
         let params = CallTool.Parameters(name: "handsfree_menu_and_traverse", arguments: [:])
         return buildCompactSummary(

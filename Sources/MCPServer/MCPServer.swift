@@ -1271,7 +1271,8 @@ func rankElementMatches(_ elements: [EnrichedElementData], search: String, role:
 /// The full JSON is written to a file; this summary contains just the key info + file path.
 func buildCompactSummary(
     toolName: String, params: CallTool.Parameters, toolResponse: ToolResponse, filepath: String?, fileSize: Int,
-    screenshotPath: String? = nil, writeError: String? = nil, fileText: String = "", waitNote: String? = nil
+    screenshotPath: String? = nil, writeError: String? = nil, fileText: String = "", waitNote: String? = nil,
+    screenshotNote: String? = nil
 ) -> String {
     var lines: [String] = []
 
@@ -1315,8 +1316,8 @@ func buildCompactSummary(
         lines.append(contentsOf: inline)
     }
     if let writeError = writeError { lines.append("file_error: \(writeError)") }
-    if let screenshotPath = screenshotPath {
-        lines.append("screenshot: \(screenshotPath)")
+    if let screenshot = screenshotPath ?? screenshotNote {
+        lines.append("screenshot: \(screenshot)")
     }
 
     // Errors if any
@@ -2158,6 +2159,8 @@ let serverInstructions = """
 
     Targets: prefer `ref`, the id at the end of a dump line (#e42 → ref: "e42"), in click, press_ax, set_value and set_selected. It names the element itself, wherever it has moved, and lasts while the element keeps appearing in reads; a stale ref is an error that asks for a new read. Otherwise use `element` to match by text, or pass x, y, w, h from the dump unchanged (the tool clicks the center). Never derive coordinates from the screenshot: its pixels are not screen coordinates.
 
+    Menus: handsfree_menu_and_traverse presses a menu bar item by `path`, e.g. ["File", "Export As", "PDF…"], without opening the menu on screen. A path that stops at a menu or submenu (or [] for the menu bar) lists its items with shortcuts instead. Titles are the app's own, in its language; a wrong one is an error that lists the available ones. An app in the background disables its document commands and may show stale titles: pressing such an item activates the app for that call, then gives the focus back.
+
     A click by `ref` or `element` goes through the accessibility API when the element takes AXPress, without taking the user's focus; the summary's `method:` line says ax-press or synthetic-click. If ax-press changed nothing, repeat with synthetic: true.
     """
 
@@ -2928,7 +2931,11 @@ func setupAndStartServer() async throws -> Server {
             let screenshotPid = toolResponse.appSwitchPid ?? toolResponse.traversalPid ?? options.pidForTraversal
             let wantsScreenshot = shouldCaptureScreenshot(
                 toolName: params.name, requested: includeScreenshot, isError: isError)
-            if wantsScreenshot, let pid = screenshotPid {
+            // Without the permission macOS hands back an empty image: say so instead (never ask: that opens a dialog)
+            let screenshotNote =
+                wantsScreenshot
+                ? screenRecordingNote(granted: CGPreflightScreenCaptureAccess(), app: hostAppName()) : nil
+            if wantsScreenshot, screenshotNote == nil, let pid = screenshotPid {
                 screenshotPath = captureWindowScreenshot(
                     pid: pid, outputPath: screenshotFilepath, clickPoint: lastClickPoint,
                     traversalWindowBounds: toolResponse.windowBounds)
@@ -2937,7 +2944,7 @@ func setupAndStartServer() async throws -> Server {
             let summary = buildCompactSummary(
                 toolName: params.name, params: params, toolResponse: toolResponse, filepath: writtenPath,
                 fileSize: resultTextString.utf8.count, screenshotPath: screenshotPath, writeError: writeError,
-                fileText: resultTextString, waitNote: waitNote)
+                fileText: resultTextString, waitNote: waitNote, screenshotNote: screenshotNote)
             fputs("log: handler(CallTool): returning compact summary (\(summary.count) chars)\n", stderr)
 
             return .init(content: [.text(text: summary, annotations: nil, _meta: nil)], isError: isError)
