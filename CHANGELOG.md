@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.2.0](https://github.com/Diaszano/handsfree-mac/compare/v1.1.1...v1.2.0) (2026-12-16)
+
+
+### Added
+
+* faster typing, waits, and list, drag and hover tools ([#19](https://github.com/Diaszano/handsfree-mac/issues/19)) ([8061898](https://github.com/Diaszano/handsfree-mac/commit/80618985ef80d29975eff5b78cc664355b226188))
+
+
+### Fixed
+
+* audit corrections for input, logging and app targeting ([#18](https://github.com/Diaszano/handsfree-mac/issues/18)) ([8cc18ea](https://github.com/Diaszano/handsfree-mac/commit/8cc18ea0df20075aa0e4170295e480f2d542fac5))
+
 ## [1.1.1](https://github.com/Diaszano/handsfree-mac/compare/v1.1.0...v1.1.1) (2026-12-13)
 
 
