@@ -763,8 +763,10 @@ def test_browser(client: MCPClient) -> bool:
         return client.call_tool("handsfree_click_and_traverse", {"pid": pid, **args})
 
     def went(result, old: str, new: str) -> bool:
-        """The summary lists a state change from `old` to `new`, whatever other tokens (focused) ride along."""
-        return bool(re.search(rf"state: '(\w+ )*{old}' -> '(\w+ )*{new}'", result.raw))
+        """The diff has the checkbox going from `old` to `new`, whatever other tokens (focused) ride along.
+        Read from the file: the summary keeps three changes, and activating Safari alone can fill them."""
+        diff = open(result.file).read() if result.file else result.raw
+        return bool(re.search(rf"ESTADO.*state: '(\w+ )*{old}' -> '(\w+ )*{new}'", diff))
 
     def to_background() -> str:
         subprocess.run(["osascript", "-e", 'tell application "Finder" to activate'], check=True)
