@@ -1,3 +1,4 @@
+import MCP
 import Testing
 
 @testable import handsfree_mac
@@ -87,9 +88,39 @@ struct DiffTests {
         #expect(d.modified.count == 1 && d.added.isEmpty && d.removed.isEmpty)
     }
 
-    @Test func test_diff_sameIdBigMoveIsNoChange() {
+    @Test func test_diff_sameIdBigMoveIsModified() {
+        // The agent's coordinates for it are stale: the diff must carry the new ones
         let d = diffTraversals(before: response([el("e1", "a", x: 0)]), after: response([el("e1", "a", x: 300)]))
+        #expect(d.added.isEmpty && d.removed.isEmpty && d.modified.count == 1)
+    }
+
+    @Test func test_diff_gainingAFrameIsAdded() {
+        // A menu item exists unplaced while its menu is closed; opening the menu puts it on screen
+        let closed = ElementData(role: "AXMenuItem", text: "New Window", id: "e1")
+        let open = ElementData(role: "AXMenuItem", text: "New Window", x: 10, y: 36, width: 200, height: 24, id: "e1")
+        let d = diffTraversals(before: response([closed]), after: response([open]))
+        #expect(d.added.map(\.x) == [10] && d.removed.count == 1 && d.modified.isEmpty)
+    }
+
+    @Test func test_diff_sameIdSmallMoveIsNoChange() {
+        let d = diffTraversals(before: response([el("e1", "a", x: 0)]), after: response([el("e1", "a", x: 3)]))
         #expect(d.added.isEmpty && d.removed.isEmpty && d.modified.isEmpty)
+    }
+
+    @Test func test_buildToolResponse_movedElementCarriesNewFrame() {
+        let result = ActionOutcome(
+            traversalBefore: response([el("e1", "a", x: 0)]), traversalAfter: response([el("e1", "a", x: 300)]))
+        let response = buildToolResponse(result, hasDiff: true)
+        let changes = response.diff?.modified.first?.changes ?? []
+        #expect(changes.map(\.attributeName) == ["frame"])
+        #expect(changes.first?.oldValue == "x:0 y:0 w:100 h:20" && changes.first?.newValue == "x:300 y:0 w:100 h:20")
+        #expect(
+            buildFlatTextResponse(response)
+                .contains(#"~ [AXCheckBox] "a" | frame: 'x:0 y:0 w:100 h:20' -> 'x:300 y:0 w:100 h:20'"#))
+        let params = CallTool.Parameters(name: "handsfree_click_and_traverse", arguments: nil)
+        let summary = buildCompactSummary(
+            toolName: params.name, params: params, toolResponse: response, filepath: "/t/a.txt", fileSize: 1)
+        #expect(!summary.contains("text_changes:"))  // a move is not a text change
     }
 
     @Test func test_diff_recreatedElementFallsBackToPosition() {

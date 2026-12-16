@@ -770,9 +770,22 @@ struct TraversalChanges {
     var modified: [ElementChange] = []
 }
 
+/// True when the element sits more than `tolerance` points from where it was.
+func movedBeyond(_ tolerance: Double, _ before: ElementData, _ after: ElementData) -> Bool {
+    guard let bx = before.x, let by = before.y, let ax = after.x, let ay = after.y else { return false }
+    return (bx - ax) * (bx - ax) + (by - ay) * (by - ay) > tolerance * tolerance
+}
+
+/// "x:10 y:20 w:30 h:40", the dump's notation; empty without a full frame.
+func frameText(_ element: ElementData) -> String {
+    guard let x = element.x, let y = element.y, let w = element.width, let h = element.height else { return "" }
+    return "x:\(Int(x)) y:\(Int(y)) w:\(Int(w)) h:\(Int(h))"
+}
+
 /// Diff two traversals: elements match by id (the app still holds the same element), then by role and
 /// position (within 5pt, nearest wins) or, when both lack a position, by equal text: apps that rebuild their
-/// elements on every change give them new ids. Pure moves are not changes; a text or state change is `modified`.
+/// elements on every change give them new ids. A text or state change is `modified`, and so is a move of more
+/// than 5pt (only an id match can find one): the caller's coordinates for that element are stale.
 func diffTraversals(before: ResponseData, after: ResponseData) -> TraversalChanges {
     let tolerance = 5.0
     func cellKey(_ role: String, _ x: Double, _ y: Double) -> String {
@@ -793,14 +806,21 @@ func diffTraversals(before: ResponseData, after: ResponseData) -> TraversalChang
     func pair(_ b: ElementData, with match: Int) {
         matched.insert(match)
         let a = after.elements[match]
-        if b.text != a.text || b.state != a.state { changes.modified.append(ElementChange(before: b, after: a)) }
+        if b.text != a.text || b.state != a.state || movedBeyond(tolerance, b, a) {
+            changes.modified.append(ElementChange(before: b, after: a))
+        }
     }
 
     var byId: [String: Int] = [:]
     for (i, a) in after.elements.enumerated() { if let id = a.id { byId[id] = i } }
     var unmatchedBefore: [ElementData] = []
     for b in before.elements {
-        if let id = b.id, let match = byId[id] { pair(b, with: match) } else { unmatchedBefore.append(b) }
+        // An element that gained or lost its place (a menu item when its menu opens) appeared or went away
+        if let id = b.id, let match = byId[id], (b.x == nil) == (after.elements[match].x == nil) {
+            pair(b, with: match)
+        } else {
+            unmatchedBefore.append(b)
+        }
     }
 
     for b in unmatchedBefore {
@@ -962,6 +982,12 @@ func buildToolResponse(
                         attributeName: "state", addedText: nil, removedText: nil,
                         oldValue: mod.before.state.joined(separator: " "),
                         newValue: mod.after.state.joined(separator: " ")))
+            }
+            if movedBeyond(5, mod.before, mod.after) {
+                diffChanges.append(
+                    DiffAttributeChange(
+                        attributeName: "frame", addedText: nil, removedText: nil,
+                        oldValue: frameText(mod.before), newValue: frameText(mod.after)))
             }
 
             let beforeVP: Bool?
@@ -1228,8 +1254,8 @@ func buildCompactSummary(
         var textChanges: [String] = []
 
         for mod in diff.modified.prefix(5) {
-            // Every change is a text or a state change
-            for change in mod.changes {
+            // A move ("frame") is in the dump with its new coordinates; the summary lists what changed meaning
+            for change in mod.changes where change.attributeName != "frame" {
                 let oldVal = truncate(change.oldValue ?? change.removedText ?? "", maxLen: 60)
                 let newVal = truncate(change.newValue ?? change.addedText ?? "", maxLen: 60)
                 if !oldVal.isEmpty || !newVal.isEmpty {

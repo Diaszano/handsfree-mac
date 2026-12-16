@@ -133,8 +133,10 @@ Nesta etapa a guarda é usada pelo diff (abaixo) e fica pronta para a etapa 2.
 
 `diffTraversals` casa primeiro por id. O que sobrar (apps que recriam elementos a cada mudança, como conteúdo
 web) casa pelo algoritmo atual de papel e posição, sem mudança. Um par casado vira `modified` quando o texto
-**ou o estado** mudou; a linha `~` ganha `state: 'antes' -> 'depois'` ao lado de `text:`. Mover sem mudar texto
-nem estado continua não sendo mudança. O diff de rolagem (`newlyVisible`) não muda.
+**ou o estado** mudou; a linha `~` ganha `state: 'antes' -> 'depois'` ao lado de `text:`. Um par casado por id que se moveu
+mais de 5 pt também vira `modified`, com `frame: 'x:.. y:.. w:.. h:..' -> '...'`: sem isso o agente ficaria com
+coordenadas velhas depois de um clique que desloca o layout (na `main` isso aparecia como `-` mais `+`). Mover
+até 5 pt continua não sendo mudança. O diff de rolagem (`newlyVisible`) não muda.
 
 ### Ligação no servidor
 
