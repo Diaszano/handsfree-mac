@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.3.0](https://github.com/Diaszano/handsfree-mac/compare/v1.2.0...v1.3.0) (2026-12-16)
+
+
+### Added
+
+* element refs and accessibility-first click ([#23](https://github.com/Diaszano/handsfree-mac/issues/23)) ([c038ffa](https://github.com/Diaszano/handsfree-mac/commit/c038ffaeebe07999364dac164d3ad1cc42de6652))
+* menu by path, Electron apps and permission messages ([#25](https://github.com/Diaszano/handsfree-mac/issues/25)) ([194afc0](https://github.com/Diaszano/handsfree-mac/commit/194afc0bf6a5243bfee425e4efbc5ae74e54e327))
+* read the accessibility tree in the server, with element state ([#22](https://github.com/Diaszano/handsfree-mac/issues/22)) ([645d226](https://github.com/Diaszano/handsfree-mac/commit/645d226383664c22a96ca9bd0381e635724a948d))
+* window actions and clipboard tools ([#26](https://github.com/Diaszano/handsfree-mac/issues/26)) ([c29e22b](https://github.com/Diaszano/handsfree-mac/commit/c29e22b8e8af5ac7246fad4bd605ccc14ee3d984))
+
 ## [1.2.0](https://github.com/Diaszano/handsfree-mac/compare/v1.1.1...v1.2.0) (2026-12-16)
 
 
