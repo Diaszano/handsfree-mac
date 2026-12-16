@@ -118,6 +118,18 @@ struct SummaryTests {
         #expect(summary.contains("screenshot: unavailable — why"))
     }
 
+    @Test func test_summary_window() {
+        var response = ToolResponse()
+        response.windowSummary = #"Window "T": minimized."#
+        response.diff = EnrichedTraversalDiff(added: [], removed: [], modified: [])
+        response.actionNote = "Asked for 200×100; the app kept 560×482."
+        let params = CallTool.Parameters(name: "handsfree_window_and_traverse", arguments: [:])
+        let summary = buildCompactSummary(
+            toolName: params.name, params: params, toolResponse: response, filepath: "/t/a.txt", fileSize: 1)
+        #expect(summary.contains(#"summary: Window "T": minimized. No changes."#))
+        #expect(summary.contains("note: Asked for 200×100"))
+    }
+
     private func menuSummary(_ response: ToolResponse) -> String {
         let params = CallTool.Parameters(name: "handsfree_menu_and_traverse", arguments: [:])
         return buildCompactSummary(

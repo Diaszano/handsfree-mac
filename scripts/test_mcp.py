@@ -535,9 +535,58 @@ def test_menu(client: MCPClient, pid: int) -> bool:
 
 
 def test_window(client: MCPClient, pid: int) -> bool:
+    """Moves, resizes, minimizes and restores the window with another app in front, then raises it."""
     section("Test: window actions")
-    info("Not implemented yet")
-    return True
+
+    def window() -> dict:
+        return _first(_elements(client, pid), "AXWindow")
+
+    def act(action: str, **extra):
+        return client.call_tool("handsfree_window_and_traverse", {"pid": pid, "action": action, **extra})
+
+    subprocess.run(["osascript", "-e", 'tell application "Finder" to activate'], check=True)
+    time.sleep(0.8)
+    start = window()
+    front = _frontmost()
+    moved = act("move", x=start["x"] + 40, y=start["y"] + 30)
+    after_move = window()
+    resized = act("resize", width=start["width"] - 50, height=start["height"] - 40,
+                  ref=_first(_elements(client, pid), "AXTextArea")["ref"])
+    after_resize = window()
+    tiny = act("resize", width=10, height=10)
+    minimized = act("minimize")
+    restored = act("restore")
+    act("resize", width=start["width"], height=start["height"])
+    act("move", x=start["x"], y=start["y"])
+    back = window()
+    wrong = act("move", x=0, y=0, title="No Such Window zzz")
+    bad = act("zoom")
+    menu_bar = next(e for e in _elements(client, pid) if e["role"].startswith("AXMenuBarItem") and "ref" in e)
+    outside = act("minimize", ref=menu_bar["ref"])
+    still_front = _frontmost()
+    raised = act("raise")
+    front_after_raise = _frontmost()
+    # Later tests, and the next run's refresh test, need the app in the background again
+    subprocess.run(["osascript", "-e", 'tell application "Finder" to activate'], check=True)
+    checks = [
+        ("move puts the window where asked", "moved to (" in moved.raw
+         and (after_move["x"], after_move["y"]) == (start["x"] + 40, start["y"] + 30)),
+        ("resize by the ref of an element inside the window", "resized to " in resized.raw
+         and (after_resize["width"], after_resize["height"]) == (start["width"] - 50, start["height"] - 40)),
+        ("a size the app refuses is reported", "note: Asked for 10×10; the app kept " in tiny.raw),
+        ("minimize and restore", ": minimized." in minimized.raw and ": restored." in restored.raw),
+        ("the frame is back where it started",
+         all(back[k] == start[k] for k in ("x", "y", "width", "height"))),
+        ("an unknown title is an error that lists the windows", "No window titled" in wrong.raw and "Windows:" in wrong.raw),
+        ("an unknown action is an error", "'action' must be one of" in bad.raw),
+        ("a ref outside every window is an error", "is not inside a window." in outside.raw),
+        (f"none of that changed the front app ({front!r} -> {still_front!r})", front == still_front and front != ""),
+        (f"raise brings the app to the front (front is {front_after_raise!r})",
+         ": raised." in raised.raw and front_after_raise != front),
+    ]
+    for name, passed in checks:
+        (ok if passed else fail)(name)
+    return all(passed for _, passed in checks)
 
 
 def test_electron(client: MCPClient) -> bool:

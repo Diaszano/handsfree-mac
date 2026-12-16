@@ -502,6 +502,9 @@ struct ToolResponse: Codable {
     var menuPath: [String]?
     var menuListing: String?
 
+    // The window tool: what was done to which window
+    var windowSummary: String?
+
     // Elements whose only change is their position, when there are too many to list (see `maxListedMoves`)
     var movedCount: Int?
     // State changes of elements without a frame (items of closed menus), when there were any: not listed
@@ -1420,6 +1423,9 @@ func buildCompactSummary(
         let target = (params.arguments?["ref"]?.stringValue).map { "#\(normalizeRef($0))" } ?? "element at (\(x),\(y))"
         summaryLine = "AX pressed \(target). \(diffSummary)"
 
+    case "handsfree_window_and_traverse":
+        summaryLine = "\(toolResponse.windowSummary ?? "Window action done.") \(buildDiffSummary(toolResponse.diff))"
+
     case "handsfree_menu_and_traverse":
         let path = toolResponse.menuPath ?? []
         if let listing = toolResponse.menuListing {
@@ -2311,6 +2317,8 @@ func setupAndStartServer() async throws -> Server {
             var menuPath: [String]?
             var menuResult: MenuResult?
             var menuActivates = false  // the item is disabled until the app is in front
+            var windowRequest: WindowRequest?
+            var windowOutcome: WindowOutcome?
 
             // A click on a named element: whether AXPress already did it, and what the summary says about it
             var axPressed = false
@@ -2590,6 +2598,16 @@ func setupAndStartServer() async throws -> Server {
                 options.pidForTraversal = reqPid
                 hasDiff = true
 
+            case windowTool.name:
+                guard let reqPid = pidForOptions else {
+                    throw MCPError.invalidParams("Missing required 'pid' for window tool")
+                }
+                windowRequest = try parseWindowRequest(from: params.arguments, pid: reqPid)
+                primaryAction = .traverseOnly
+                options.pidForTraversal = reqPid
+                options.traverseBefore = true
+                hasDiff = true
+
             case menuTool.name:
                 guard let reqPid = pidForOptions else {
                     throw MCPError.invalidParams("Missing required 'pid' for menu tool")
@@ -2620,7 +2638,7 @@ func setupAndStartServer() async throws -> Server {
             // An accessibility-only action posts no input: like a read, it leaves the user's focus alone
             let isDisruptive = takesOverInput(
                 isRefresh: params.name == refreshTool.name,
-                accessibilityOnly: axRequest != nil || (menuPath != nil && !menuActivates),
+                accessibilityOnly: axRequest != nil || windowRequest != nil || (menuPath != nil && !menuActivates),
                 pressed: axPressed,
                 chained: !additionalActions.isEmpty)
 
@@ -2721,6 +2739,16 @@ func setupAndStartServer() async throws -> Server {
             if let axRequest {
                 do {
                     actionResult = try await runAXRequest(axRequest, options: options)
+                } catch let error as RefError {
+                    throw MCPError.invalidParams(error.localizedDescription)
+                }
+            } else if let windowRequest {
+                do {
+                    let result: WindowOutcome
+                    (actionResult, result) = try await runWindowRequest(windowRequest, options: options)
+                    windowOutcome = result
+                } catch let error as WindowError {
+                    throw MCPError.invalidParams(error.localizedDescription)
                 } catch let error as RefError {
                     throw MCPError.invalidParams(error.localizedDescription)
                 }
@@ -2843,6 +2871,10 @@ func setupAndStartServer() async throws -> Server {
             toolResponse.method = clickMethod
             toolResponse.actionTarget = clickTarget
             toolResponse.actionNote = clickNote
+            if let windowOutcome {
+                toolResponse.windowSummary = windowSummary(windowOutcome)
+                toolResponse.actionNote = windowOutcome.note
+            }
             switch menuResult {
             case .pressed(let note, let titles):
                 let activated =
