@@ -18,4 +18,10 @@ struct InstructionsTests {
         }
         #expect(!serverInstructions.contains("collapsed"))
     }
+
+    @Test func test_instructions_explainRefs() {
+        for expected in ["#e42", "`ref`", "synthetic: true", "method:", "ax-press"] {
+            #expect(serverInstructions.contains(expected), "\(expected)")
+        }
+    }
 }

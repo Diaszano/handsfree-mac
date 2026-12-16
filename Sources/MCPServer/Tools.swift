@@ -169,7 +169,7 @@ let scrollTool = Tool(
 let setValueTool = Tool(
     name: "handsfree_set_value_and_traverse",
     description:
-        "Writes a string into the AX element under x/y via kAXValueAttribute, bypassing the input event tap. Use when typing fails (Catalyst right-pane fields, secure-input contexts).",
+        "Writes a string into the AX element named by `ref` (or under x/y) via kAXValueAttribute, without activating the app, bypassing the input event tap. Use when typing fails (Catalyst right-pane fields, secure-input contexts).",
     inputSchema: withCommonProperties(
         schema(
             ["pid": pidProperty, "ref": refProperty, "value": property("string", "String to write into the element.")]
@@ -180,7 +180,7 @@ let setValueTool = Tool(
 let pressAXTool = Tool(
     name: "handsfree_press_ax_and_traverse",
     description:
-        "Performs kAXPressAction on the AX element under x/y. Use when a synthetic click is dropped (Catalyst right-pane buttons, sandboxed apps); often the only way to actuate buttons there.",
+        "Performs kAXPressAction on the AX element named by `ref` (or under x/y), without activating the app. Use when a synthetic click is dropped (Catalyst right-pane buttons, sandboxed apps); often the only way to actuate buttons there.",
     inputSchema: withCommonProperties(
         schema(
             ["pid": pidProperty, "ref": refProperty]
@@ -191,7 +191,7 @@ let pressAXTool = Tool(
 let setSelectedTool = Tool(
     name: "handsfree_set_selected_and_traverse",
     description:
-        "Sets kAXSelectedAttribute on the AX element under x/y. For table rows, sidebar and outline entries that expose AXSelected but no AXPress action (where a click is dropped and press_ax fails with kAXErrorActionUnsupported).",
+        "Sets kAXSelectedAttribute on the AX element named by `ref` (or under x/y), without activating the app. For table rows, sidebar and outline entries that expose AXSelected but no AXPress action (where a click is dropped and press_ax fails with kAXErrorActionUnsupported).",
     inputSchema: withCommonProperties(
         schema(
             [

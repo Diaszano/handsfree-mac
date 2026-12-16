@@ -120,13 +120,13 @@ Every tool returns a compact summary with the path to a text dump of the accessi
 |---|---|
 | `handsfree_open_application_and_traverse` | Opens or activates an app (`identifier`: name as displayed, bundle ID or path) and traverses its accessibility tree. |
 | `handsfree_list_apps` | Lists running apps with their PIDs and windows (title and frame), without activating anything. Takes no parameters. |
-| `handsfree_click_and_traverse` | Clicks at `x`/`y` (+ optional `width`/`height` to click the center) or finds an element by `element` text (optional `role`). Can also `doubleClick`, `rightClick`, type `text` and press `pressKey` (+ `pressKeyModifiers`) in the same call. |
+| `handsfree_click_and_traverse` | Clicks the element named by `ref` (id from the dump), found by `element` text (optional `role`), or at `x`/`y` (+ optional `width`/`height` to click the center). By `ref` or `element` it presses through accessibility when it can; `synthetic: true` forces the mouse. Can also `doubleClick`, `rightClick`, type `text` and press `pressKey` (+ `pressKeyModifiers`) in the same call. |
 | `handsfree_type_and_traverse` | Types `text` into the focused field, optionally followed by `pressKey`. Text longer than 200 characters is pasted through the clipboard, which is restored about a second later; `paste: true`/`false` forces either way. |
 | `handsfree_press_key_and_traverse` | Presses `keyName` with optional `modifierFlags` (`Shift`, `Control`, `Option`, `Command`, `Function`, ...). |
 | `handsfree_scroll_and_traverse` | Scrolls at `x`/`y` by `deltaY` (and optional `deltaX`) lines. The diff lists what came on screen, with its new coordinates. |
-| `handsfree_set_value_and_traverse` | Writes `value` straight into the AX element under `x`/`y` (`kAXValueAttribute`), bypassing the input event tap. For fields where typing fails. |
-| `handsfree_press_ax_and_traverse` | Performs `kAXPressAction` on the element under `x`/`y`. For buttons that drop synthetic clicks (Catalyst, sandboxed apps). |
-| `handsfree_set_selected_and_traverse` | Sets `kAXSelectedAttribute` on the element under `x`/`y` (`selected`, default `true`). For table rows and sidebar entries. |
+| `handsfree_set_value_and_traverse` | Writes `value` straight into the AX element named by `ref` or under `x`/`y` (`kAXValueAttribute`), bypassing the input event tap. For fields where typing fails. |
+| `handsfree_press_ax_and_traverse` | Performs `kAXPressAction` on the element named by `ref` or under `x`/`y`, without activating the app. For buttons that drop synthetic clicks (Catalyst, sandboxed apps). |
+| `handsfree_set_selected_and_traverse` | Sets `kAXSelectedAttribute` on the element named by `ref` or under `x`/`y` (`selected`, default `true`). For table rows and sidebar entries. |
 | `handsfree_drag_and_traverse` | Drags with the left button from `fromX`/`fromY` to `toX`/`toY` over `duration` seconds (default 0.5). |
 | `handsfree_hover_and_traverse` | Moves the pointer over `x`/`y` without clicking, to reveal tooltips and hover menus. |
 | `handsfree_refresh_traversal` | Only traverses the tree of the app identified by `pid`, with no action. |
@@ -145,7 +145,9 @@ If the action completed but saving the tree fails, the response has `isError: tr
 - `waitFor` (string): after the action, wait until an element containing this text appears. On timeout the call is an error and still returns the last dump.
 - `waitTimeout` (number): seconds to wait for `waitFor` (default 5, max 15).
 
-Responses are saved under `$TMPDIR/handsfree-mac/` (mode `0700`, files older than one day are pruned at startup). Each line is one element: `[AXButton (button)] "Open" x:680 y:520 w:80 h:30 visible`. State tokens follow `visible`, only when not default: disabled, focused, selected, checked, unchecked, mixed, expanded, value:N. A state change shows in a diff as `~ [AXCheckBox] "Wi-Fi" | state: 'unchecked' -> 'checked'`.
+Responses are saved under `$TMPDIR/handsfree-mac/` (mode `0700`, files older than one day are pruned at startup). Each line is one element: `[AXButton (button)] "Open" x:680 y:520 w:80 h:30 visible #e42`. State tokens follow `visible`, only when not default: disabled, focused, selected, checked, unchecked, mixed, expanded, value:N. A state change shows in a diff as `~ [AXCheckBox] "Wi-Fi" | state: 'unchecked' -> 'checked'`.
+
+Each line ends with the element's id, `#e42`: pass it as `ref` to click, press_ax, set_value and set_selected instead of coordinates. It names the element itself, wherever it has moved. A ref lasts while the element keeps appearing in the app's reads; a stale one is an error that asks for a new read. With `ref` or `element`, a click goes through the accessibility API when the element takes AXPress, without taking the user's focus or moving the pointer; the summary's `method:` line says `ax-press` or `synthetic-click`, and `synthetic: true` forces a mouse click. press_ax, set_value and set_selected never activate the app. When more than 10 elements only moved, a diff gives their count instead of listing them.
 
 For the full, always up-to-date schemas see `llms.txt` or ask the server for its tool list.
 

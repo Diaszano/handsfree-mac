@@ -2113,7 +2113,7 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
 /// Client-neutral guidance sent to every MCP client in the initialize response.
 let serverInstructions = """
     Each call returns a short text summary:
-    - file: full accessibility dump (.txt), one element per line: [Role] "text" x:N y:N w:W h:H visible [state]. State tokens appear only when not default: disabled, focused, selected, checked, unchecked, mixed, expanded, value:N. Diff lines start with + added, - removed, ~ modified. Search it (e.g. grep) instead of opening it whole.
+    - file: full accessibility dump (.txt), one element per line: [Role] "text" x:N y:N w:W h:H visible [state] #id. State tokens appear only when not default: disabled, focused, selected, checked, unchecked, mixed, expanded, value:N. Diff lines start with + added, - removed, ~ modified. Search it (e.g. grep) instead of opening it whole.
     - content: the file inline, when it is short. Then there is no need to open the file.
     - visible_elements: on-screen elements with coordinates.
     - screenshot: PNG of the target window. Captured on open_application, on errors, or when you pass includeScreenshot: true. View it only when the summary is ambiguous or an action seemed to have no effect.
@@ -2124,7 +2124,9 @@ let serverInstructions = """
 
     Pass waitFor to any tool to wait for content that loads after the action instead of guessing a delay.
 
-    Clicking: pass x, y, w, h from the dump unchanged (the tool clicks the center), or use `element` to match by text. Never derive coordinates from the screenshot: its pixels are not screen coordinates.
+    Targets: prefer `ref`, the id at the end of a dump line (#e42 → ref: "e42"), in click, press_ax, set_value and set_selected. It names the element itself, wherever it has moved, and lasts while the element keeps appearing in reads; a stale ref is an error that asks for a new read. Otherwise use `element` to match by text, or pass x, y, w, h from the dump unchanged (the tool clicks the center). Never derive coordinates from the screenshot: its pixels are not screen coordinates.
+
+    A click by `ref` or `element` goes through the accessibility API when the element takes AXPress, without taking the user's focus; the summary's `method:` line says ax-press or synthetic-click. If ax-press changed nothing, repeat with synthetic: true.
     """
 
 /// Screenshots cost tokens to view and a subprocess to take, so they are opt-in except where they help most.
