@@ -93,6 +93,21 @@ struct SummaryTests {
         #expect(formatElementLine(e) == #" [AXCheckBox] "Wi-Fi" x:1 y:2 w:3 h:4 visible disabled checked"#)
     }
 
+    @Test func test_formatElementLine_idIsLast() {
+        let e = EnrichedElementData(
+            role: "AXCheckBox", text: "Wi-Fi", x: 1, y: 2, width: 3, height: 4, in_viewport: true, state: ["checked"],
+            id: "e7")
+        #expect(formatElementLine(e) == #" [AXCheckBox] "Wi-Fi" x:1 y:2 w:3 h:4 visible checked #e7"#)
+    }
+
+    @Test func test_visibleElements_idIsLast() {
+        let e = EnrichedElementData(
+            role: "AXCheckBox", text: "Wi-Fi", x: 1, y: 2, width: 3, height: 4, in_viewport: true, state: ["checked"],
+            id: "e7")
+        let lines = buildVisibleElementsSection(elements: [e], label: "visible_elements")
+        #expect(lines.contains { $0.hasSuffix(" checked #e7") })
+    }
+
     @Test func test_formatElementLine_noStateIsUnchanged() {
         let e = EnrichedElementData(role: "AXButton", text: "Open", x: 1, y: 2, width: 3, height: 4, in_viewport: true)
         #expect(formatElementLine(e) == #" [AXButton] "Open" x:1 y:2 w:3 h:4 visible"#)

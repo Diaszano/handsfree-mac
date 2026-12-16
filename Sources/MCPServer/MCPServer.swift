@@ -287,6 +287,8 @@ struct EnrichedElementData: Codable {
     var height: Double?
     var in_viewport: Bool?
     var state: [String] = []
+    /// The element's id in `ElementStore`: what a tool takes as `ref`.
+    var id: String?
 }
 // swiftlint:enable identifier_name
 
@@ -314,6 +316,7 @@ struct DiffElementData: Codable {
     var width: Double?
     var height: Double?
     var state: [String] = []
+    var id: String?
 }
 // swiftlint:enable identifier_name
 
@@ -654,7 +657,7 @@ func enrichResponseData(_ response: ResponseData, windowBounds: CGRect?, allWind
             role: element.role, text: element.text,
             x: element.x, y: element.y,
             width: element.width, height: element.height,
-            in_viewport: inViewport, state: element.state
+            in_viewport: inViewport, state: element.state, id: element.id
         )
     }
     return EnrichedResponseData(
@@ -932,7 +935,7 @@ func buildToolResponse(
             .map {
                 DiffElementData(
                     role: $0.role, text: $0.text, in_viewport: $0.in_viewport, x: $0.x, y: $0.y, width: $0.width,
-                    height: $0.height, state: $0.state)
+                    height: $0.height, state: $0.state, id: $0.id)
             }
         response.diff = EnrichedTraversalDiff(added: added, removed: [], modified: [])
     } else if hasDiff, let beforeTraversal = result.traversalBefore, let afterTraversal = result.traversalAfter {
@@ -953,7 +956,8 @@ func buildToolResponse(
                 let text = afterText.text(for: element)
                 return DiffElementData(
                     role: element.role, text: text, in_viewport: inViewport,
-                    x: element.x, y: element.y, width: element.width, height: element.height, state: element.state)
+                    x: element.x, y: element.y, width: element.width, height: element.height, state: element.state,
+                    id: element.id)
             }
             .filter { !isStructuralNoise($0.role, text: $0.text) }
 
@@ -963,7 +967,8 @@ func buildToolResponse(
                 let text = beforeText.text(for: element)
                 return DiffElementData(
                     role: element.role, text: text, in_viewport: nil,
-                    x: element.x, y: element.y, width: element.width, height: element.height, state: element.state)
+                    x: element.x, y: element.y, width: element.width, height: element.height, state: element.state,
+                    id: element.id)
             }
             .filter { !isStructuralNoise($0.role, text: $0.text) }
 
@@ -1013,7 +1018,8 @@ func buildToolResponse(
             filteredModified.append(
                 DiffModifiedElement(
                     before: DiffElementData(role: mod.before.role, text: beforeElementText, in_viewport: beforeVP),
-                    after: DiffElementData(role: mod.after.role, text: afterElementText, in_viewport: afterVP),
+                    after: DiffElementData(
+                        role: mod.after.role, text: afterElementText, in_viewport: afterVP, id: mod.after.id),
                     changes: diffChanges
                 ))
         }
@@ -1347,6 +1353,7 @@ protocol VisibleElement {
     var width: Double? { get }
     var height: Double? { get }
     var state: [String] { get }
+    var id: String? { get }
 }
 // swiftlint:enable identifier_name
 extension EnrichedElementData: VisibleElement {}
@@ -1387,7 +1394,8 @@ func buildVisibleElementsSection<T: VisibleElement>(
         } else {
             pos = ""
         }
-        let line = (["  [\(el.role)] \"\(truncatedText)\"\(pos)"] + el.state).joined(separator: " ")
+        let line = (["  [\(el.role)] \"\(truncatedText)\"\(pos)"] + el.state + refToken(el.id))
+            .joined(separator: " ")
 
         if isInteractiveRole(el.role) {
             if interactive.count < interactiveCap {
@@ -1427,7 +1435,13 @@ func formatElementLine(_ el: VisibleElement, prefix: String = " ") -> String {
         parts.append("visible")
     }
     parts.append(contentsOf: el.state)
+    parts.append(contentsOf: refToken(el.id))
     return "\(prefix)\(parts.joined(separator: " "))"
+}
+
+/// ["#e42"], the form a dump line ends with; nothing without an id.
+func refToken(_ id: String?) -> [String] {
+    id.map { ["#\($0)"] } ?? []
 }
 
 /// Build a flat text representation of a ToolResponse for writing to .txt files
@@ -1468,7 +1482,8 @@ func buildFlatTextResponse(_ toolResponse: ToolResponse) -> String {
                 changeParts.append("\(change.attributeName): '\(old)' -> '\(new)'")
             }
             lines.append(
-                "~ [\(mod.after.role)] \"\(truncate(mod.after.text ?? "", maxLen: 80))\" | \(changeParts.joined(separator: ", "))"
+                (["~ [\(mod.after.role)] \"\(truncate(mod.after.text ?? "", maxLen: 80))\""] + refToken(mod.after.id))
+                    .joined(separator: " ") + " | \(changeParts.joined(separator: ", "))"
             )
         }
     }

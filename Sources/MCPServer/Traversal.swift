@@ -61,15 +61,17 @@ func stateTokens(role: String, enabled: Bool?, focused: Bool?, selected: Bool?, 
 }
 
 /// The elements of the last read of each app, by id. An element the app still holds keeps its id from one
-/// read to the next; an id is never given to another element of the same app.
+/// read to the next; an id is never given to another element while the server runs, so an old id cannot name
+/// a different element after its app left the store or its PID was reused.
 @MainActor
 final class ElementStore {
     static let shared = ElementStore()
 
     private struct AppElements {
-        var nextNumber = 1
         var ids: [AXUIElement: String] = [:]
     }
+
+    private var nextNumber = 1
 
     private let maxPids: Int
     private var apps: [pid_t: AppElements] = [:]
@@ -88,8 +90,8 @@ final class ElementStore {
                 current[element] = id
                 return id
             }
-            let id = "e\(app.nextNumber)"
-            app.nextNumber += 1
+            let id = "e\(nextNumber)"
+            nextNumber += 1
             current[element] = id
             return id
         }

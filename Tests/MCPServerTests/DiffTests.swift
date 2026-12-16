@@ -116,7 +116,7 @@ struct DiffTests {
         #expect(changes.first?.oldValue == "x:0 y:0 w:100 h:20" && changes.first?.newValue == "x:300 y:0 w:100 h:20")
         #expect(
             buildFlatTextResponse(response)
-                .contains(#"~ [AXCheckBox] "a" | frame: 'x:0 y:0 w:100 h:20' -> 'x:300 y:0 w:100 h:20'"#))
+                .contains(#"~ [AXCheckBox] "a" #e1 | frame: 'x:0 y:0 w:100 h:20' -> 'x:300 y:0 w:100 h:20'"#))
         let params = CallTool.Parameters(name: "handsfree_click_and_traverse", arguments: nil)
         let summary = buildCompactSummary(
             toolName: params.name, params: params, toolResponse: response, filepath: "/t/a.txt", fileSize: 1)
@@ -135,6 +135,16 @@ struct DiffTests {
             after: response([el("e2", "a", x: 1), el("e1", "a2", x: 200)]))
         #expect(d.modified.map(\.after.text) == ["a2"])
         #expect(d.added.map(\.id) == ["e2"])
+    }
+
+    @Test func test_flatText_diffLinesCarryIds() {
+        let result = ActionOutcome(
+            traversalBefore: response([el("e1", "Wi-Fi", state: ["unchecked"]), el("e2", "Gone", x: 500)]),
+            traversalAfter: response([el("e1", "Wi-Fi", state: ["checked"]), el("e3", "New", x: 900)]))
+        let text = buildFlatTextResponse(buildToolResponse(result, hasDiff: true))
+        #expect(text.contains(#"~ [AXCheckBox] "Wi-Fi" #e1 | state: 'unchecked' -> 'checked'"#))
+        #expect(text.contains(#"+ [AXCheckBox] "New" x:900 y:0 w:100 h:20 #e3"#))
+        #expect(text.contains(#"- [AXCheckBox] "Gone" x:500 y:0 w:100 h:20 #e2"#))
     }
 
     @Test func test_buildToolResponse_reportsStateChange() {
