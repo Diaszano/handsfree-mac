@@ -118,6 +118,76 @@ func waitUntil(timeout: TimeInterval, pollNanoseconds: UInt64 = 20_000_000, _ co
     }
 }
 
+/// True for actions whose payload is user text (it may be a password).
+func carriesText(_ action: PrimaryAction) -> Bool {
+    guard case .input(let input) = action else { return false }
+    switch input {
+    case .type, .axSetValue: return true
+    default: return false
+    }
+}
+
+/// Runs `body` with stderr pointed at /dev/null. The SDK logs typed text and AX values verbatim and MCP
+/// clients keep the server's stderr on disk; without a spare descriptor `body` runs unsilenced.
+private let stderrSilenceLock = NSLock()
+private var stderrSilenceDepth = 0
+private var stderrSavedDescriptor: Int32 = -1
+
+/// Points stderr at /dev/null until the matching `restoreStderr()`. Counted, because tool calls can overlap:
+/// a second call saving "the current stderr" would save /dev/null and later restore it for good.
+func silenceStderr() {
+    stderrSilenceLock.lock()
+    defer { stderrSilenceLock.unlock() }
+    stderrSilenceDepth += 1
+    guard stderrSilenceDepth == 1 else { return }
+    fflush(stderr)
+    let saved = dup(STDERR_FILENO)
+    let null = open("/dev/null", O_WRONLY)
+    guard saved >= 0, null >= 0 else {
+        if saved >= 0 { close(saved) }
+        if null >= 0 { close(null) }
+        return
+    }
+    dup2(null, STDERR_FILENO)
+    close(null)
+    stderrSavedDescriptor = saved
+}
+
+func restoreStderr() {
+    stderrSilenceLock.lock()
+    defer { stderrSilenceLock.unlock() }
+    stderrSilenceDepth -= 1
+    guard stderrSilenceDepth == 0, stderrSavedDescriptor >= 0 else { return }
+    fflush(stderr)
+    dup2(stderrSavedDescriptor, STDERR_FILENO)
+    close(stderrSavedDescriptor)
+    stderrSavedDescriptor = -1
+}
+
+func withStderrSilenced<T>(_ body: () async -> T) async -> T {
+    silenceStderr()
+    let result = await body()
+    restoreStderr()
+    return result
+}
+
+/// `performAction`, keeping the text of type and set-value actions out of the log.
+@MainActor
+func runAction(_ action: PrimaryAction, options: ActionOptions) async -> ActionResult {
+    guard carriesText(action) else { return await performAction(action: action, optionsInput: options) }
+    fputs("log: handler(CallTool): sending text (content not logged)\n", stderr)
+    return await withStderrSilenced { await performAction(action: action, optionsInput: options) }
+}
+
+/// A key posted with modifier flags leaves them held in the HID event state, so later typing would arrive as
+/// shortcuts (text typed after Command+A becomes Command+<char>). An empty flagsChanged event releases them.
+func releaseModifiers() {
+    guard let event = CGEvent(source: CGEventSource(stateID: .hidSystemState)) else { return }
+    event.type = .flagsChanged
+    event.flags = []
+    event.post(tap: .cghidEventTap)
+}
+
 /// Bring the target app to the front so input lands in it; returns as soon as it is active.
 func activateApp(pid: pid_t) async {
     guard let runningApp = NSRunningApplication(processIdentifier: pid), !runningApp.isActive else { return }
@@ -127,9 +197,9 @@ func activateApp(pid: pid_t) async {
 
 // --- NEW Helper to parse modifier flags ---
 func parseFlags(from value: Value?) throws -> CGEventFlags {
-    guard let arrayValue = value?.arrayValue else {
-        // No flags provided or not an array, return empty flags
-        return []
+    guard let value, !value.isNull else { return [] }
+    guard let arrayValue = value.arrayValue else {
+        throw MCPError.invalidParams("Modifiers must be an array of strings, got \(value)")
     }
 
     var flags: CGEventFlags = []
@@ -151,9 +221,10 @@ func parseFlags(from value: Value?) throws -> CGEventFlags {
         // Non-keyed state (less common for press simulation)
         // case "noncoalesced": flags.insert(.maskNonCoalesced)
         default:
-            fputs("warning: parseFlags: unknown modifier flag string '\(flagString)', ignoring.\n", stderr)
-        // Optionally throw an error:
-        // throw MCPError.invalidParams("Unknown modifier flag: '\(flagString)'")
+            // Pressing the bare key instead (q for Command+q) would do something else entirely
+            throw MCPError.invalidParams(
+                "Unknown modifier '\(flagString)'. Valid: CapsLock, Shift, Control, Option, Command, Function, NumericPad, Help."
+            )
         }
     }
     return flags
@@ -332,6 +403,17 @@ func getAllWindowBoundsFromAPI(pid: pid_t) -> [CGRect] {
 /// Check if a point falls within any of the given window bounds
 func isPointInAnyWindow(_ point: CGPoint, windows: [CGRect]) -> Bool {
     return windows.contains { $0.contains(point) }
+}
+
+/// Error text for a scroll point outside every window of the app (the wheel event would land on another app
+/// and still report success); nil when it is inside one, or when the app exposes no window to judge by.
+func scrollPointError(_ point: CGPoint, windows: [CGRect]) -> String? {
+    guard !windows.isEmpty, !isPointInAnyWindow(point, windows: windows) else { return nil }
+    let list = windows.map {
+        "(\(Int($0.origin.x)),\(Int($0.origin.y)) \(Int($0.width))×\(Int($0.height)))"
+    }
+    return
+        "Scroll point (\(Int(point.x)),\(Int(point.y))) is outside every window of the app. Windows: \(list.joined(separator: ", "))"
 }
 
 /// Find the window (element + frame) whose frame contains the given point.
@@ -737,7 +819,15 @@ func diffTraversals(before: ResponseData, after: ResponseData) -> TraversalChang
 /// Build a ToolResponse from an ActionResult.
 /// For actions with diff: returns only the diff (enriched with in_viewport on added elements).
 /// For open/refresh: returns the full traversal (enriched with in_viewport).
-func buildToolResponse(_ result: ActionResult, hasDiff: Bool) -> ToolResponse {
+/// Elements inside one of the app's windows, plus menus: the menu bar and open menus sit outside every window
+/// but are clickable. Elements without a frame cannot be placed and are dropped. An app with no windows
+/// (the Dock, menu bar extras) gives nothing to judge by, so its dump is returned whole.
+func onScreenOnly<T: VisibleElement>(_ elements: [T]) -> [T] {
+    guard elements.contains(where: { $0.in_viewport != nil }) else { return elements }
+    return elements.filter { $0.in_viewport == true || $0.role.hasPrefix("AXMenu") }
+}
+
+func buildToolResponse(_ result: ActionResult, hasDiff: Bool, onlyVisible: Bool = false) -> ToolResponse {
     var windowBounds =
         getWindowBoundsFromTraversal(result.traversalAfter)
         ?? getWindowBoundsFromTraversal(result.traversalBefore)
@@ -843,13 +933,15 @@ func buildToolResponse(_ result: ActionResult, hasDiff: Bool) -> ToolResponse {
         }
 
         response.diff = EnrichedTraversalDiff(
-            added: filteredAdded,
+            added: onlyVisible ? onScreenOnly(filteredAdded) : filteredAdded,
             removed: filteredRemoved,
             modified: filteredModified
         )
     } else if let after = result.traversalAfter {
         // Full traversal for open/refresh
-        response.traversal = enrichResponseData(after, windowBounds: windowBounds, allWindowBounds: allWindowBounds)
+        var enriched = enrichResponseData(after, windowBounds: windowBounds, allWindowBounds: allWindowBounds)
+        if onlyVisible { enriched.elements = onScreenOnly(enriched.elements) }
+        response.traversal = enriched
     }
 
     return response
@@ -952,6 +1044,9 @@ func buildCompactSummary(
             elementCount = added + removed + modified
         }
         lines.append("elements: \(elementCount)")
+        if toolResponse.traversal?.stats.truncated == true {
+            lines.append("truncated: the dump is incomplete (traversal hit its element or time cap)")
+        }
         inline = inlineContent(fileText)
         lines.append(contentsOf: inline)
     }
@@ -998,7 +1093,7 @@ func buildCompactSummary(
 
     case "handsfree_type_and_traverse":
         let text = params.arguments?["text"]?.stringValue ?? ""
-        let truncatedText = text.count > 40 ? String(text.prefix(40)) + "..." : text
+        let truncatedText = truncate(text, maxLen: 40)
         let diffSummary = buildDiffSummary(toolResponse.diff)
         summaryLine = "Typed '\(truncatedText)'. \(diffSummary)"
 
@@ -1011,7 +1106,7 @@ func buildCompactSummary(
 
     case "handsfree_scroll_and_traverse":
         let (x, y) = optionalPoint(from: params.arguments)
-        let deltaY = params.arguments?["deltaY"]?.intValue ?? 0
+        let deltaY = ((try? getOptionalInt(from: params.arguments, key: "deltaY")) ?? nil) ?? 0
         let diffSummary = buildDiffSummary(toolResponse.diff)
         summaryLine = "Scrolled deltaY=\(deltaY) at (\(x),\(y)). \(diffSummary)"
 
@@ -1028,7 +1123,7 @@ func buildCompactSummary(
     case "handsfree_set_value_and_traverse":
         let (x, y) = optionalPoint(from: params.arguments)
         let value = params.arguments?["value"]?.stringValue ?? ""
-        let truncatedValue = value.count > 40 ? String(value.prefix(40)) + "..." : value
+        let truncatedValue = truncate(value, maxLen: 40)
         let diffSummary = buildDiffSummary(toolResponse.diff)
         summaryLine = "AX set value '\(truncatedValue)' at (\(x),\(y)). \(diffSummary)"
 
@@ -1121,7 +1216,9 @@ func buildDiffSummary(_ diff: EnrichedTraversalDiff?) -> String {
 
 /// Truncate a string to maxLen characters
 func truncate(_ s: String, maxLen: Int) -> String {
-    s.count > maxLen ? String(s.prefix(maxLen)) + "..." : s
+    // The dump is one element per line: a raw newline would separate the text from its coordinates
+    let flat = s.components(separatedBy: .newlines).joined(separator: "\\n")
+    return flat.count > maxLen ? String(flat.prefix(maxLen)) + "..." : flat
 }
 
 // snake_case names are the JSON wire format.
@@ -1204,8 +1301,7 @@ func formatElementLine(_ el: VisibleElement, prefix: String = " ") -> String {
     var parts: [String] = []
     parts.append("[\(el.role)]")
     if let text = el.text, !text.isEmpty {
-        let truncated = text.count > 80 ? String(text.prefix(80)) + "..." : text
-        parts.append("\"\(truncated)\"")
+        parts.append("\"\(truncate(text, maxLen: 80))\"")
     }
     if let x = el.x, let y = el.y {
         parts.append("x:\(Int(x)) y:\(Int(y))")
@@ -1449,7 +1545,21 @@ func findElementByText(root: AXUIElement, text: String, viewport: CGRect, maxDep
 ///
 /// If the element at the target has no text (common for far off-screen items),
 /// scroll toward the target and keep probing until an element with text appears.
-func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint {
+///
+/// Returns nil when the point is still off-screen after scrolling: clicking there would hit nothing or another app.
+/// Role of the app's element under `point`, nil when nothing of the app is there: outside its windows the app
+/// hit-tests to the bare AXMenuBar (or itself).
+func hittableRole(appElement: AXUIElement, point: CGPoint) -> String? {
+    var hit: AXUIElement?
+    guard AXUIElementCopyElementAtPosition(appElement, Float(point.x), Float(point.y), &hit) == .success, let hit
+    else { return nil }
+    var roleRef: CFTypeRef?
+    AXUIElementCopyAttributeValue(hit, kAXRoleAttribute as CFString, &roleRef)
+    guard let role = roleRef as? String, role != "AXMenuBar", role != "AXApplication" else { return nil }
+    return role
+}
+
+func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
     let appElement = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(appElement, 5.0)
 
@@ -1464,6 +1574,14 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint {
         // group elements (e.g. message rows spanning the entire window) that would shadow sidebar
         // items and send clicks to the wrong location.
         fputs("log: scrollIntoViewIfNeeded: in viewport, using caller-centered point \(point)\n", stderr)
+        return point
+    }
+
+    // Menu bar items, open menus and popovers sit outside every window but are already clickable: scrolling
+    // for them would only move the document.
+    if let role = hittableRole(appElement: appElement, point: point) {
+        fputs(
+            "log: scrollIntoViewIfNeeded: \(role) is hittable at \(point) outside the window, not scrolling\n", stderr)
         return point
     }
 
@@ -1493,7 +1611,7 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint {
                 let scrollEvent = CGEvent(
                     scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: scrollDirection, wheel2: 0,
                     wheel3: 0)
-            else { return point }
+            else { return nil }
             scrollEvent.location = CGPoint(x: point.x, y: windowBounds.midY)
             scrollEvent.post(tap: .cghidEventTap)
             try? await Task.sleep(nanoseconds: 100_000_000)
@@ -1531,7 +1649,7 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint {
         if let el = targetElement, let frame = getAXElementFrame(el) {
             fputs("log: scrollIntoViewIfNeeded: final element frame=\(frame)\n", stderr)
         }
-        return point
+        return nil
     } else {
         // CASE 2: No text at target coordinates (common for far off-screen sidebar items).
         // Strategy: scroll proportionally to the distance, then probe near the viewport
@@ -1559,7 +1677,7 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint {
                 let scrollEvent = CGEvent(
                     scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: scrollDirection, wheel2: 0,
                     wheel3: 0)
-            else { return point }
+            else { return nil }
             scrollEvent.location = CGPoint(x: point.x, y: windowBounds.midY)
             scrollEvent.post(tap: .cghidEventTap)
             try? await Task.sleep(nanoseconds: 150_000_000)
@@ -1591,7 +1709,7 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint {
                         let se = CGEvent(
                             scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
                             wheel1: scrollDirection > 0 ? linesPerStep : -linesPerStep, wheel2: 0, wheel3: 0)
-                    else { return point }
+                    else { return nil }
                     se.location = CGPoint(x: point.x, y: windowBounds.midY)
                     se.post(tap: .cghidEventTap)
                     try? await Task.sleep(nanoseconds: 150_000_000)
@@ -1601,15 +1719,17 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint {
                         return fc
                     }
                 }
-                // Use current position as fallback
-                if let frame = getAXElementFrame(element) {
+                // Fall back to where the element is now, but never to a point still outside the window
+                if let frame = getAXElementFrame(element),
+                    windowBounds.contains(CGPoint(x: frame.midX, y: frame.midY))
+                {
                     return CGPoint(x: frame.midX, y: frame.midY)
                 }
-                return point
+                return nil
             }
         }
         fputs("warning: scrollIntoViewIfNeeded: no element appeared after \(maxSteps) scroll steps\n", stderr)
-        return point
+        return nil
     }
 }
 
@@ -1622,6 +1742,8 @@ let serverInstructions = """
     - screenshot: PNG of the target window. Captured on open_application, on errors, or when you pass includeScreenshot: true. View it only when the summary is ambiguous or an action seemed to have no effect.
 
     Chain actions to save calls: click_and_traverse takes `text` and `pressKey` (click, type and press in one call); type_and_traverse takes `pressKey`.
+
+    A container lists at most 200 children and a dump at most 2000 elements: scroll to reach the rest.
 
     Clicking: pass x, y, w, h from the dump unchanged (the tool clicks the center), or use `element` to match by text. Never derive coordinates from the screenshot: its pixels are not screen coordinates.
     """
@@ -1667,6 +1789,7 @@ func setupAndStartServer() async throws -> Server {
         var savedFrontmostApp: NSRunningApplication?
         var savedCursorPos: CGPoint?
         var guardEngaged = false
+        var pressedWithModifiers = false
         func restoreInput() {
             if guardEngaged {
                 InputGuard.shared.disengage()
@@ -1684,6 +1807,11 @@ func setupAndStartServer() async throws -> Server {
             }
             savedCursorPos = nil
             savedFrontmostApp = nil
+            // Last: the cursor-restore event above is built from the current state and would hold them again
+            if pressedWithModifiers {
+                releaseModifiers()
+                pressedWithModifiers = false
+            }
         }
         defer { restoreInput() }
 
@@ -1749,7 +1877,10 @@ func setupAndStartServer() async throws -> Server {
             switch params.name {
             case openAppTool.name:
                 let identifier = try getRequiredString(from: params.arguments, key: "identifier")
-                primaryAction = .open(identifier: identifier)
+                primaryAction = .open(
+                    identifier: resolveAppIdentifier(
+                        identifier, running: runningAppNames(), searchDirs: extraAppSearchDirs,
+                        exists: { FileManager.default.fileExists(atPath: $0) }))
 
             case clickTool.name:
                 guard let reqPid = pidForOptions else {
@@ -1827,7 +1958,8 @@ func setupAndStartServer() async throws -> Server {
                 }
                 if let keyName = params.arguments?["pressKey"]?.stringValue, !keyName.isEmpty {
                     let keyFlags = try parseFlags(from: params.arguments?["pressKeyModifiers"])
-                    additionalActions.append(.press(keyName: keyName, flags: keyFlags))
+                    pressedWithModifiers = pressedWithModifiers || !keyFlags.isEmpty
+                    additionalActions.append(.press(keyName: await resolveKeyName(keyName), flags: keyFlags))
                 }
 
             case typeTool.name:
@@ -1843,7 +1975,8 @@ func setupAndStartServer() async throws -> Server {
                 // Optional chained press after typing
                 if let keyName = params.arguments?["pressKey"]?.stringValue, !keyName.isEmpty {
                     let keyFlags = try parseFlags(from: params.arguments?["pressKeyModifiers"])
-                    additionalActions.append(.press(keyName: keyName, flags: keyFlags))
+                    pressedWithModifiers = pressedWithModifiers || !keyFlags.isEmpty
+                    additionalActions.append(.press(keyName: await resolveKeyName(keyName), flags: keyFlags))
                 }
 
             case pressKeyTool.name:
@@ -1852,8 +1985,9 @@ func setupAndStartServer() async throws -> Server {
                 }
                 let keyName = try getRequiredString(from: params.arguments, key: "keyName")
                 let flags = try parseFlags(from: params.arguments?["modifierFlags"])
+                pressedWithModifiers = !flags.isEmpty
                 fputs("log: handler(CallTool): parsed modifierFlags: \(flags)\n", stderr)
-                primaryAction = .input(action: .press(keyName: keyName, flags: flags))
+                primaryAction = .input(action: .press(keyName: await resolveKeyName(keyName), flags: flags))
                 options.pidForTraversal = reqPid
                 options.traverseBefore = true
                 hasDiff = true
@@ -1866,12 +2000,19 @@ func setupAndStartServer() async throws -> Server {
                 let y = try getRequiredDouble(from: params.arguments, key: "y")
                 let deltaY = try getRequiredInt(from: params.arguments, key: "deltaY")
                 let deltaX = try getOptionalInt(from: params.arguments, key: "deltaX") ?? 0
-                guard let dy = Int32(exactly: deltaY), let dx = Int32(exactly: deltaX) else {
+                guard let dy = Int32(exactly: deltaY), let dx = Int32(exactly: deltaX), dy != .min, dx != .min else {
                     throw MCPError.invalidParams("Scroll delta out of Int32 range")
                 }
                 let scrollPoint = CGPoint(x: x, y: y)
+                // A popover or open menu can reach past every window and still be scrollable
+                if let message = scrollPointError(scrollPoint, windows: getAllWindowBoundsFromAPI(pid: reqPid)),
+                    hittableRole(appElement: AXUIElementCreateApplication(reqPid), point: scrollPoint) == nil
+                {
+                    throw MCPError.invalidParams(message)
+                }
+                // CGEvent wheels are positive = up/left, the opposite of this tool's contract
                 primaryAction = .input(
-                    action: .scroll(point: scrollPoint, deltaY: dy, deltaX: dx))
+                    action: .scroll(point: scrollPoint, deltaY: -dy, deltaX: -dx))
                 options.pidForTraversal = reqPid
                 options.traverseBefore = true
                 hasDiff = true
@@ -1973,7 +2114,11 @@ func setupAndStartServer() async throws -> Server {
                 await activateApp(pid: pid)
                 try InputGuard.shared.throwIfCancelled()
                 if let point = clickPoint {
-                    let adjusted = await scrollIntoViewIfNeeded(pid: pid, point: point)
+                    guard let adjusted = await scrollIntoViewIfNeeded(pid: pid, point: point) else {
+                        throw MCPError.internalError(
+                            "Could not scroll the target at (\(Int(point.x)),\(Int(point.y))) into view, nothing was clicked. Scroll with handsfree_scroll_and_traverse, then click with fresh coordinates."
+                        )
+                    }
                     // Scrolling changes the tree: the search traversal is no longer the true before-state
                     if !searchTraversalStillValid(
                         rawPoint: point, adjustedPoint: adjusted, windows: getAllWindowBoundsFromAPI(pid: pid))
@@ -2002,7 +2147,7 @@ func setupAndStartServer() async throws -> Server {
                 // Normal single-action path
                 actionResult = await Task { @MainActor in
                     fputs("log: handler(CallTool): executing performAction on MainActor via Task...\n", stderr)
-                    return await performAction(action: primaryAction, optionsInput: options)
+                    return await runAction(primaryAction, options: options)
                 }.value
                 fputs("log: handler(CallTool): performAction task completed.\n", stderr)
                 if isDisruptive { try InputGuard.shared.throwIfCancelled() }
@@ -2017,7 +2162,7 @@ func setupAndStartServer() async throws -> Server {
                 primaryOpts.traverseAfter = false
                 primaryOpts.showDiff = false
                 var primaryResult = await Task { @MainActor in
-                    return await performAction(action: primaryAction, optionsInput: primaryOpts)
+                    return await runAction(primaryAction, options: primaryOpts)
                 }.value
                 if let error = primaryResult.primaryActionError {
                     primaryResult.primaryActionError = "primary action: \(error)"
@@ -2036,7 +2181,7 @@ func setupAndStartServer() async throws -> Server {
                     if isDisruptive { try InputGuard.shared.throwIfCancelled() }
                     additionalResults.append(
                         await Task { @MainActor in
-                            return await performAction(action: .input(action: additionalAction), optionsInput: minOpts)
+                            return await runAction(.input(action: additionalAction), options: minOpts)
                         }.value)
                     if let error = additionalResults[additionalResults.count - 1].primaryActionError {
                         additionalResults[additionalResults.count - 1].primaryActionError =
@@ -2079,7 +2224,8 @@ func setupAndStartServer() async throws -> Server {
             restoreInput()
 
             // --- Build simplified response and serialize to JSON ---
-            var toolResponse = buildToolResponse(actionResult, hasDiff: hasDiff)
+            var toolResponse = buildToolResponse(
+                actionResult, hasDiff: hasDiff, onlyVisible: options.onlyVisibleElements)
 
             // --- Detect cross-app handoff ---
             // After diff-based actions, check if a different app became frontmost
