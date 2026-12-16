@@ -62,4 +62,16 @@ struct TraversalTests {
         #expect(store.element(pid: 1, id: "e1") == nil)
         #expect(store.element(pid: 9, id: "e1") != nil)
     }
+
+    @MainActor @Test func test_traverseApp_unknownPidThrowsAppNotFound() {
+        #expect(throws: TraversalError.self) { try traverseApp(pid: 2_000_000_000) }
+        do { _ = try traverseApp(pid: 2_000_000_000) } catch {
+            #expect(error.localizedDescription == "No running application found with PID 2000000000.")
+        }
+    }
+
+    @Test func test_elementData_initDefaults() {
+        let e = ElementData(role: "AXButton", text: "Open", x: 1, y: 2, width: 3, height: 4)
+        #expect(e.id == nil && e.state.isEmpty)
+    }
 }

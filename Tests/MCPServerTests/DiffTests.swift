@@ -1,4 +1,3 @@
-import MacosUseSDK
 import Testing
 
 @testable import handsfree_mac
@@ -39,7 +38,7 @@ struct DiffTests {
     }
 
     @Test func test_buildToolResponse_diffsWithoutSDKDiff() {
-        let result = ActionResult(
+        let result = ActionOutcome(
             traversalBefore: response([field("")]),
             traversalAfter: response([
                 field("hi"), element(#"{"role":"AXButton","text":"Sent","x":50,"y":50,"width":40,"height":20}"#),

@@ -179,6 +179,46 @@ func runAction(_ action: PrimaryAction, options: ActionOptions) async -> ActionR
     return await withStderrSilenced { await performAction(action: action, optionsInput: options) }
 }
 
+/// What one tool call produced: the reads before and after, and how the action went.
+struct ActionOutcome: Sendable {
+    var openResult: AppOpenerResult?
+    var traversalPid: pid_t?
+    var traversalBefore: ResponseData?
+    var traversalAfter: ResponseData?
+    var primaryActionError: String?
+    var traversalBeforeError: String?
+    var traversalAfterError: String?
+}
+
+/// Reads the tree (when asked), runs the action through the SDK, reads again (when asked). The SDK only opens
+/// the app or posts the input: its own reads activate the app and keep no element references.
+@MainActor
+func runStep(_ action: PrimaryAction, options: ActionOptions, before: Bool, after: Bool) async -> ActionOutcome {
+    var outcome = ActionOutcome()
+    func read(_ pid: pid_t?) -> (ResponseData?, String?) {
+        guard let pid else { return (nil, "PID unavailable") }
+        do {
+            return (try traverseApp(pid: pid, onlyVisibleElements: options.onlyVisibleElements), nil)
+        } catch {
+            return (nil, error.localizedDescription)
+        }
+    }
+    if before { (outcome.traversalBefore, outcome.traversalBeforeError) = read(options.pidForTraversal) }
+    if case .traverseOnly = action {
+    } else {
+        var inputOptions = options
+        inputOptions.traverseBefore = false
+        inputOptions.traverseAfter = false
+        inputOptions.showDiff = false
+        let result = await runAction(action, options: inputOptions)
+        outcome.openResult = result.openResult
+        outcome.primaryActionError = result.primaryActionError
+    }
+    outcome.traversalPid = options.pidForTraversal ?? outcome.openResult?.pid
+    if after { (outcome.traversalAfter, outcome.traversalAfterError) = read(outcome.traversalPid) }
+    return outcome
+}
+
 /// A key posted with modifier flags leaves them held in the HID event state, so later typing would arrive as
 /// shortcuts (text typed after Command+A becomes Command+<char>). An empty flagsChanged event releases them.
 func releaseModifiers() {
@@ -847,7 +887,7 @@ func newlyVisible(before: [EnrichedElementData], after: [EnrichedElementData]) -
 }
 
 func buildToolResponse(
-    _ result: ActionResult, hasDiff: Bool, onlyVisible: Bool = false, scrollDiff: Bool = false
+    _ result: ActionOutcome, hasDiff: Bool, onlyVisible: Bool = false, scrollDiff: Bool = false
 ) -> ToolResponse {
     var windowBounds =
         getWindowBoundsFromTraversal(result.traversalAfter)
@@ -1003,7 +1043,9 @@ func searchTraversalStillValid(rawPoint: CGPoint, adjustedPoint: CGPoint, window
 
 /// Combine composed-mode results: before-state from the primary action, after-state from the
 /// final traversal, and the first error from the primary or any chained action.
-func mergeComposedResults(primary: ActionResult, additional: [ActionResult], final: ActionResult) -> ActionResult {
+func mergeComposedResults(primary: ActionOutcome, additional: [ActionOutcome], final: ActionOutcome)
+    -> ActionOutcome
+{
     var combined = primary
     combined.traversalAfter = final.traversalAfter
     combined.traversalAfterError = final.traversalAfterError
@@ -2027,7 +2069,7 @@ func setupAndStartServer() async throws -> Server {
                         "log: click_and_traverse: searching for element '\(elementSearch)' (role: \(roleFilter ?? "any"))\n",
                         stderr)
                     let traversal: ResponseData = try await Task { @MainActor in
-                        return try traverseAccessibilityTree(
+                        return try traverseApp(
                             pid: reqPid, onlyVisibleElements: options.onlyVisibleElements)
                     }.value
                     searchTraversal = traversal
@@ -2313,7 +2355,7 @@ func setupAndStartServer() async throws -> Server {
             if let drag = dragRequest, let pid = pidForOptions {
                 let onlyVisible = options.onlyVisibleElements
                 searchTraversal = try await Task { @MainActor in
-                    try traverseAccessibilityTree(pid: pid, onlyVisibleElements: onlyVisible)
+                    try traverseApp(pid: pid, onlyVisibleElements: onlyVisible)
                 }.value
                 try InputGuard.shared.throwIfCancelled()
                 try await dragMouse(
@@ -2329,13 +2371,11 @@ func setupAndStartServer() async throws -> Server {
 
             // --- Execute the Action using MacosUseSDK ---
             if searchTraversal != nil { options.traverseBefore = false }
-            var actionResult: ActionResult
+            var actionResult: ActionOutcome
             if additionalActions.isEmpty {
                 // Normal single-action path
-                actionResult = await Task { @MainActor in
-                    fputs("log: handler(CallTool): executing performAction on MainActor via Task...\n", stderr)
-                    return await runAction(primaryAction, options: options)
-                }.value
+                actionResult = await runStep(
+                    primaryAction, options: options, before: options.traverseBefore, after: options.traverseAfter)
                 fputs("log: handler(CallTool): performAction task completed.\n", stderr)
                 if isDisruptive { try InputGuard.shared.throwIfCancelled() }
             } else {
@@ -2345,12 +2385,8 @@ func setupAndStartServer() async throws -> Server {
                     stderr)
 
                 // Step 1: Primary action with before traversal only (no after)
-                var primaryOpts = options
-                primaryOpts.traverseAfter = false
-                primaryOpts.showDiff = false
-                var primaryResult = await Task { @MainActor in
-                    return await runAction(primaryAction, options: primaryOpts)
-                }.value
+                var primaryResult = await runStep(
+                    primaryAction, options: options, before: options.traverseBefore, after: false)
                 if let error = primaryResult.primaryActionError {
                     primaryResult.primaryActionError = "primary action: \(error)"
                 }
@@ -2359,7 +2395,7 @@ func setupAndStartServer() async throws -> Server {
 
                 // Step 2: Additional actions (type, press) — no traversal, just input
                 let minOpts = composedStepOptions(from: options)
-                var additionalResults: [ActionResult] = []
+                var additionalResults: [ActionOutcome] = []
                 for additionalAction in additionalActions {
                     if primaryResult.primaryActionError != nil || additionalResults.last?.primaryActionError != nil {
                         break
@@ -2367,9 +2403,7 @@ func setupAndStartServer() async throws -> Server {
                     try? await Task.sleep(nanoseconds: 100_000_000)  // 100ms between actions
                     if isDisruptive { try InputGuard.shared.throwIfCancelled() }
                     additionalResults.append(
-                        await Task { @MainActor in
-                            return await runAction(.input(action: additionalAction), options: minOpts)
-                        }.value)
+                        await runStep(.input(action: additionalAction), options: minOpts, before: false, after: false))
                     if let error = additionalResults[additionalResults.count - 1].primaryActionError {
                         additionalResults[additionalResults.count - 1].primaryActionError =
                             "chained step \(additionalResults.count): \(error)"
@@ -2380,9 +2414,7 @@ func setupAndStartServer() async throws -> Server {
 
                 // Step 3: Final traversal to capture the after state
                 let finalOpts = composedFinalOptions(from: options)
-                let finalResult = await Task { @MainActor in
-                    return await performAction(action: .traverseOnly, optionsInput: finalOpts)
-                }.value
+                let finalResult = await runStep(.traverseOnly, options: finalOpts, before: false, after: true)
                 fputs("log: handler(CallTool): composed — final traversal done.\n", stderr)
 
                 // Composed mode keeps the primary before-traversal, so the diff is computed as in single actions
@@ -2408,7 +2440,7 @@ func setupAndStartServer() async throws -> Server {
                     text: waitFor, timeout: waitTimeout, shouldStop: { guarded && InputGuard.shared.wasCancelled }
                 ) {
                     try? await Task { @MainActor in
-                        try traverseAccessibilityTree(pid: waitPid, onlyVisibleElements: onlyVisible)
+                        try traverseApp(pid: waitPid, onlyVisibleElements: onlyVisible)
                     }.value
                 }
                 if let last = waited.last { actionResult.traversalAfter = last }
@@ -2456,7 +2488,7 @@ func setupAndStartServer() async throws -> Server {
                     // Traverse the new frontmost app
                     do {
                         let newTraversal: ResponseData = try await Task { @MainActor in
-                            return try traverseAccessibilityTree(pid: newPid)
+                            return try traverseApp(pid: newPid)
                         }.value
                         let newWindowBounds =
                             getWindowBoundsFromTraversal(newTraversal)

@@ -1,5 +1,4 @@
 import Foundation
-import MacosUseSDK
 import Testing
 
 @testable import handsfree_mac
@@ -81,7 +80,7 @@ struct TextIndexTests {
         let afterTexts = (0..<n).map {
             element(#"{"role":"AXStaticText","text":"t\#($0)","x":505,"y":\#($0 * 10 + 2),"width":30,"height":6}"#)
         }
-        let result = ActionResult(
+        let result = ActionOutcome(
             traversalBefore: response(before), traversalAfter: response(afterRows + afterTexts))
         let start = Date()
         let built = buildToolResponse(result, hasDiff: true)

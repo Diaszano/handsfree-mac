@@ -1,5 +1,4 @@
 import Foundation
-import MacosUseSDK
 
 /// True when some element's text contains `text`, ignoring case.
 func containsElement(_ response: ResponseData, text: String) -> Bool {
