@@ -37,7 +37,7 @@ clipboard nas respostas das outras ferramentas (entregaria senhas copiadas sem n
 
 ## Desenho
 
-### 1. `handsfree_window`
+### 1. `handsfree_window_and_traverse`
 
 Parâmetros: `pid` (obrigatório), `action` (obrigatório: `raise`, `move`, `resize`, `minimize`, `restore`,
 `close`), o alvo (`ref` ou `title`, ambos opcionais), `x` e `y` (para `move`), `width` e `height` (para
@@ -47,8 +47,10 @@ Alvo:
 
 - `ref`: o id de qualquer linha do dump. Se o elemento não é uma janela, vale a janela que o contém
   (atributo `AXWindow` do elemento). `ref` vencida é o erro de sempre.
-- `title`: título da janela, com o mesmo casamento em dois passos do menu (idêntico; depois sem diferenciar
-  maiúsculas e espaços nas pontas), nunca por trecho; mais de um candidato é erro que lista os títulos.
+- `title`: título da janela, com o casamento do menu (`matchMenuTitle`: idêntico; depois sem diferenciar
+  maiúsculas, espaços nas pontas e `…` final), nunca por trecho; mais de um candidato é erro que lista os
+  títulos. Janela sem título aparece nas listas como `(untitled)` e só é alcançável por `ref` ou como
+  janela principal.
 - Nenhum dos dois: a janela principal do app (`AXMainWindow`); sem ela, a única janela; com várias e
   nenhuma principal, erro que lista os títulos.
 
@@ -59,8 +61,10 @@ Ações:
 - `minimize` / `restore`: grava `AXMinimized` verdadeiro / falso.
 - `close`: `AXPress` no `AXCloseButton` da janela. O app pode responder com uma folha de "salvar?"; ela
   aparece no diff e fica para o agente.
-- `raise`: restaura se estiver minimizada, `AXRaise`, grava `AXMain` verdadeiro e ativa o app. É a única
-  ação que toma o foco, e o foco fica no app alvo (é o pedido).
+- `raise`: restaura se estiver minimizada, `AXRaise`, grava `AXMain` verdadeiro e ativa o app
+  (`activateApp`). É a única ação que toma o foco, e o foco fica no app alvo (é o pedido): não passa pelo
+  caminho "disruptivo" do handler, que devolveria a frente ao app anterior. Como não posta mouse nem
+  teclado, também não liga o bloqueio nem detecta troca de app.
 
 Todas, menos `raise`: não ativam o app, não ligam o bloqueio de mouse e teclado, não detectam troca de
 app. Todas leem a árvore antes e depois e devolvem o diff.
@@ -85,27 +89,36 @@ Erros (a mensagem contém exatamente):
 - `The application with PID N has N windows and no main one: A, B. Pass ref or title.`
 - `Window "T" did not accept <what>: AXError N.` (`<what>`: `a new position`, `a new size`,
   `being minimized`, `being restored`, `being raised`)
-- `Window "T" has no close button.`
+- `Window "T" has no close button.` / `Window "T" did not accept being closed.` (resposta ambígua do app ao
+  pressionar o botão conta como fechado, com a nota de sempre, como no menu)
+- `ref eN is not inside a window.`
+
+Falhas de ação são lançadas como erro de parâmetro (forma do menu), sem diff.
 
 ### 2. `handsfree_clipboard`
 
 Parâmetros: `action` (obrigatório: `read` ou `write`) e `text` (obrigatório em `write`; texto vazio é
 aceito e esvazia o clipboard). Sem `pid`: não toca em app nenhum.
 
-Como `handsfree_list_apps`: não ativa nada, não liga bloqueio, não grava arquivo de resposta, não tira
-screenshot. A resposta é só o texto devolvido.
+Sai cedo no handler, ao lado de `handsfree_list_apps`: não ativa nada, não liga bloqueio, não grava arquivo
+de resposta, não tira screenshot, não aceita as opções comuns. A resposta são as linhas abaixo.
 
-- **`read`:** devolve `status: success`, `characters: N` e o texto depois de uma linha `text:`. Acima de
+- **`read`:** devolve `status: success`, `characters: N` (total, em caracteres Swift) e o texto depois de
+  uma linha `text:`. Acima de
   100 000 caracteres corta e diz `truncated: showing the first 100000 of N characters`.
   - Sem texto no clipboard: `status: success`, `text: none` e `types:` com os tipos presentes (por exemplo
     `public.png`, `public.file-url`), sem o conteúdo deles.
-  - Conteúdo marcado como confidencial pela origem (os marcadores de nspasteboard.org que o servidor já
-    conhece em `Paste.swift`: `org.nspasteboard.ConcealedType`, `org.nspasteboard.TransientType` e
-    equivalentes): não lê. Resposta: `status: error` e
+  - Conteúdo marcado como confidencial pela origem: exatamente os dois marcadores de nspasteboard.org que
+    o servidor já conhece em `Paste.swift` (`org.nspasteboard.ConcealedType` e
+    `org.nspasteboard.TransientType`): não lê. Resposta: `status: error` e
     `The clipboard holds content its source marked as confidential (a password manager does this); it was not read.`
 - **`write`:** substitui o clipboard pelo texto. Resposta: `status: success` e
   `Clipboard set (N characters). The previous content was replaced.` Não há restauração.
 - O texto lido ou escrito nunca vai para o log do servidor (só o número de caracteres).
+- Erros de parâmetro (`isError` verdadeiro): `'action' must be 'read' or 'write'.` e `'write' needs 'text'.`
+- A colagem interna do servidor marca o clipboard com os dois marcadores por cerca de 1 s, até restaurar o
+  conteúdo do usuário. Uma leitura nesse intervalo espera a restauração (até 1,5 s) antes de ler, para não
+  responder "confidencial" sobre o texto que o próprio servidor colou.
 - Uma colagem interna pendente de restauração (`Paste.swift`) já cede a vez a um conteúdo mais novo, então
   um `write` logo depois de uma colagem prevalece.
 
