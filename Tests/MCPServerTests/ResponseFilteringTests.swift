@@ -56,5 +56,16 @@ struct ResponseFilteringTests {
     private func enc(_ e: ElementData) -> String {
         String(data: try! JSONEncoder().encode(e), encoding: .utf8)!
     }
+
+    @Test func test_onScreenOnly_keepsWindowContentAndMenus() {
+        let elements = [
+            EnrichedElementData(role: "AXButton", text: "in", x: 10, y: 10, width: 5, height: 5, in_viewport: true),
+            EnrichedElementData(
+                role: "AXButton", text: "below", x: 10, y: 5000, width: 5, height: 5, in_viewport: false),
+            EnrichedElementData(
+                role: "AXMenuBarItem", text: "File", x: 40, y: 0, width: 30, height: 24, in_viewport: false),
+            EnrichedElementData(role: "AXStaticText", text: "no frame", in_viewport: nil),
+        ]
+        #expect(onScreenOnly(elements).compactMap(\.text) == ["in", "File"])
+    }
 }
-// swiftlint:enable force_try

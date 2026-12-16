@@ -784,7 +784,13 @@ func diffTraversals(before: ResponseData, after: ResponseData) -> TraversalChang
 /// Build a ToolResponse from an ActionResult.
 /// For actions with diff: returns only the diff (enriched with in_viewport on added elements).
 /// For open/refresh: returns the full traversal (enriched with in_viewport).
-func buildToolResponse(_ result: ActionResult, hasDiff: Bool) -> ToolResponse {
+/// Elements inside one of the app's windows, plus menus: the menu bar and open menus sit outside every window
+/// but are clickable. Elements without a frame cannot be placed and are dropped.
+func onScreenOnly<T: VisibleElement>(_ elements: [T]) -> [T] {
+    elements.filter { $0.in_viewport == true || $0.role.hasPrefix("AXMenu") }
+}
+
+func buildToolResponse(_ result: ActionResult, hasDiff: Bool, onlyVisible: Bool = false) -> ToolResponse {
     var windowBounds =
         getWindowBoundsFromTraversal(result.traversalAfter)
         ?? getWindowBoundsFromTraversal(result.traversalBefore)
@@ -890,13 +896,15 @@ func buildToolResponse(_ result: ActionResult, hasDiff: Bool) -> ToolResponse {
         }
 
         response.diff = EnrichedTraversalDiff(
-            added: filteredAdded,
+            added: onlyVisible ? onScreenOnly(filteredAdded) : filteredAdded,
             removed: filteredRemoved,
             modified: filteredModified
         )
     } else if let after = result.traversalAfter {
         // Full traversal for open/refresh
-        response.traversal = enrichResponseData(after, windowBounds: windowBounds, allWindowBounds: allWindowBounds)
+        var enriched = enrichResponseData(after, windowBounds: windowBounds, allWindowBounds: allWindowBounds)
+        if onlyVisible { enriched.elements = onScreenOnly(enriched.elements) }
+        response.traversal = enriched
     }
 
     return response
@@ -1690,6 +1698,8 @@ let serverInstructions = """
 
     Chain actions to save calls: click_and_traverse takes `text` and `pressKey` (click, type and press in one call); type_and_traverse takes `pressKey`.
 
+    A container lists at most 200 children and a dump at most 2000 elements: scroll to reach the rest.
+
     Clicking: pass x, y, w, h from the dump unchanged (the tool clicks the center), or use `element` to match by text. Never derive coordinates from the screenshot: its pixels are not screen coordinates.
     """
 
@@ -2160,7 +2170,8 @@ func setupAndStartServer() async throws -> Server {
             restoreInput()
 
             // --- Build simplified response and serialize to JSON ---
-            var toolResponse = buildToolResponse(actionResult, hasDiff: hasDiff)
+            var toolResponse = buildToolResponse(
+                actionResult, hasDiff: hasDiff, onlyVisible: options.onlyVisibleElements)
 
             // --- Detect cross-app handoff ---
             // After diff-based actions, check if a different app became frontmost

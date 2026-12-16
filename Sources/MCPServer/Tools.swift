@@ -6,7 +6,8 @@ import MCP
 /// Properties every tool accepts, appended to each tool's own schema.
 let commonToolProperties: [String: Value] = [
     "includeScreenshot": property("boolean", "Save a PNG of the window (default: only on open and on errors)."),
-    "onlyVisibleElements": property("boolean", "Traverse only on-screen elements: faster, smaller dump."),
+    "onlyVisibleElements": property(
+        "boolean", "Only elements inside the app's windows, plus menus: smaller dump, same speed."),
     "delayAfterAction": property("number", "Seconds to wait after the action (default 0.2)."),
 ]
 
