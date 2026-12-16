@@ -280,6 +280,8 @@ def test_tools_list(client: MCPClient) -> bool:
         "handsfree_set_value_and_traverse",
         "handsfree_press_ax_and_traverse",
         "handsfree_set_selected_and_traverse",
+        "handsfree_drag_and_traverse",
+        "handsfree_hover_and_traverse",
         "handsfree_refresh_traversal",
     }
     found = {t["name"] for t in tools}
@@ -534,6 +536,47 @@ def test_list_apps(client: MCPClient, pid: int) -> bool:
     return all(passed for _, passed in checks)
 
 
+def test_drag(client: MCPClient, pid: int) -> bool:
+    """Drags the window by its title bar 120 px to the right and back."""
+    section("Test: drag")
+
+    def window() -> dict:
+        return _first(_elements(client, pid), "AXWindow")
+
+    start = window()
+    grip = {"x": start["x"] + start["width"] // 2, "y": start["y"] + 14}
+    result = client.call_tool("handsfree_drag_and_traverse", {
+        "pid": pid, "fromX": grip["x"], "fromY": grip["y"], "toX": grip["x"] + 120, "toY": grip["y"],
+    })
+    moved = window()
+    client.call_tool("handsfree_drag_and_traverse", {
+        "pid": pid, "fromX": grip["x"] + 120, "fromY": grip["y"], "toX": grip["x"], "toY": grip["y"],
+    })
+    back = window()
+    checks = [
+        ("drag call succeeded", result.status == "success" and "Dragged (" in result.raw),
+        (f"window moved right by {moved['x'] - start['x']} px (expected 100-140)", 100 <= moved["x"] - start["x"] <= 140),
+        (f"dragging back returned it (off by {back['x'] - start['x']} px)", abs(back["x"] - start["x"]) <= 20),
+    ]
+    for name, passed in checks:
+        (ok if passed else fail)(name)
+    return all(passed for _, passed in checks)
+
+
+def test_hover(client: MCPClient, pid: int) -> bool:
+    section("Test: hover")
+    target = _first([e for e in _elements(client, pid) if e["in_viewport"]], "AXCheckBox")
+    if not target:
+        info("Skipped: needs a checkbox (TextEdit)")
+        return True
+    result = client.call_tool("handsfree_hover_and_traverse", {"pid": pid, **_box(target), "delayAfterAction": 1.5})
+    if result.status == "success" and "Hovered at" in result.raw:
+        ok("hover succeeded")
+        return True
+    fail(f"hover failed: {result.raw[:200]}")
+    return False
+
+
 def test_paste(client: MCPClient, pid: int) -> bool:
     """Long text goes through the clipboard: fast, complete, and the user's clipboard comes back."""
     section("Test: long text is pasted, clipboard restored")
@@ -771,7 +814,7 @@ def main():
     parser = argparse.ArgumentParser(description="MCP server test client")
     parser.add_argument("--test", choices=[
         "all", "tools", "open", "click", "refresh", "type", "press", "scroll", "cap", "visible",
-        "modifiers", "ax", "badmod", "paste", "apps", "browser",
+        "modifiers", "ax", "badmod", "paste", "apps", "drag", "hover", "browser",
     ], default="all", help="'browser' opens Safari and is not part of 'all'")
     parser.add_argument("--app", default="TextEdit",
                         help="App to open for tests (default: TextEdit)")
@@ -842,6 +885,7 @@ def main():
         for name, test in (
             ("modifiers", test_modifiers), ("ax", test_ax_tools), ("badmod", test_invalid_modifier),
             ("paste", test_paste), ("apps", test_list_apps),
+            ("drag", test_drag), ("hover", test_hover),
         ):
             if args.test in ("all", name):
                 if pid is None:

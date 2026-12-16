@@ -1113,6 +1113,17 @@ func buildCompactSummary(
         let diffSummary = buildDiffSummary(toolResponse.diff)
         summaryLine = "Scrolled deltaY=\(deltaY) at (\(x),\(y)). \(diffSummary)"
 
+    case "handsfree_hover_and_traverse":
+        let (x, y) = optionalPoint(from: params.arguments)
+        summaryLine = "Hovered at (\(x),\(y)). \(buildDiffSummary(toolResponse.diff))"
+
+    case "handsfree_drag_and_traverse":
+        func coordinate(_ key: String) -> Int {
+            Int(((try? getOptionalDouble(from: params.arguments, key: key)) ?? nil) ?? 0)
+        }
+        summaryLine =
+            "Dragged (\(coordinate("fromX")),\(coordinate("fromY"))) -> (\(coordinate("toX")),\(coordinate("toY"))). \(buildDiffSummary(toolResponse.diff))"
+
     case "handsfree_refresh_traversal":
         if let traversal = toolResponse.traversal {
             let total = traversal.elements.count
@@ -1892,6 +1903,9 @@ func setupAndStartServer() async throws -> Server {
             // Traversal taken to find a clicked `element`; reused as the diff's before-state
             var searchTraversal: ResponseData?
 
+            // A drag is posted by the server itself (the SDK has none), after the app is activated
+            var dragRequest: (from: CGPoint, to: CGPoint, duration: Double)?
+
             switch params.name {
             case openAppTool.name:
                 let identifier = try getRequiredString(from: params.arguments, key: "identifier")
@@ -2082,6 +2096,35 @@ func setupAndStartServer() async throws -> Server {
                 options.traverseBefore = true
                 hasDiff = true
 
+            case hoverTool.name:
+                guard let reqPid = pidForOptions else {
+                    throw MCPError.invalidParams("Missing required 'pid' for hover tool")
+                }
+                let point = try hitPoint(from: params.arguments)
+                lastClickPoint = point
+                // The cursor goes back only after the traversal, so the dump still shows what the hover revealed
+                primaryAction = .input(action: .move(to: point))
+                options.pidForTraversal = reqPid
+                options.traverseBefore = true
+                hasDiff = true
+
+            case dragTool.name:
+                guard let reqPid = pidForOptions else {
+                    throw MCPError.invalidParams("Missing required 'pid' for drag tool")
+                }
+                let from = CGPoint(
+                    x: try getRequiredDouble(from: params.arguments, key: "fromX"),
+                    y: try getRequiredDouble(from: params.arguments, key: "fromY"))
+                let to = CGPoint(
+                    x: try getRequiredDouble(from: params.arguments, key: "toX"),
+                    y: try getRequiredDouble(from: params.arguments, key: "toY"))
+                let duration = min(max(try getOptionalDouble(from: params.arguments, key: "duration") ?? 0.5, 0.1), 5)
+                dragRequest = (from, to, duration)
+                lastClickPoint = to
+                primaryAction = .traverseOnly
+                options.pidForTraversal = reqPid
+                hasDiff = true
+
             case refreshTool.name:
                 guard let reqPid = pidForOptions else {
                     throw MCPError.invalidParams("Missing required 'pid' for refresh tool")
@@ -2133,6 +2176,10 @@ func setupAndStartServer() async throws -> Server {
                     toolDesc = "AX-pressing element in app…"
                 case setSelectedTool.name:
                     toolDesc = "AX-selecting element in app…"
+                case dragTool.name:
+                    toolDesc = "Dragging in app…"
+                case hoverTool.name:
+                    toolDesc = "Hovering in app…"
                 default:
                     toolDesc = "Automating…"
                 }
@@ -2165,6 +2212,16 @@ func setupAndStartServer() async throws -> Server {
                         primaryAction = .input(action: .click(point: adjusted))
                     }
                 }
+            }
+
+            if let drag = dragRequest, let pid = pidForOptions {
+                let onlyVisible = options.onlyVisibleElements
+                searchTraversal = try await Task { @MainActor in
+                    try traverseAccessibilityTree(pid: pid, onlyVisibleElements: onlyVisible)
+                }.value
+                try await dragMouse(from: drag.from, to: drag.to, duration: drag.duration)
+                try? await Task.sleep(nanoseconds: UInt64(options.delayAfterAction * 1_000_000_000))
+                try InputGuard.shared.throwIfCancelled()
             }
 
             // Composed mode clears hasDiff, but app-switch detection still applies to every input action

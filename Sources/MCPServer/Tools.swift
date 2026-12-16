@@ -185,6 +185,31 @@ let setSelectedTool = Tool(
             required: ["pid", "x", "y"]))
 )
 
+let dragTool = Tool(
+    name: "handsfree_drag_and_traverse",
+    description: "Drags with the left button from one point to another: reorder, resize, move sliders, drop files.",
+    inputSchema: withCommonProperties(
+        schema(
+            [
+                "pid": pidProperty,
+                "fromX": property("number", "X of the drag start, from the dump."),
+                "fromY": property("number", "Y of the drag start, from the dump."),
+                "toX": property("number", "X of the drag end, from the dump."),
+                "toY": property("number", "Y of the drag end, from the dump."),
+                "duration": property("number", "Seconds the drag takes (default 0.5)."),
+            ], required: ["pid", "fromX", "fromY", "toX", "toY"]))
+)
+
+let hoverTool = Tool(
+    name: "handsfree_hover_and_traverse",
+    description:
+        "Moves the pointer over x/y without clicking, to reveal tooltips and hover menus. Raise delayAfterAction for slow tooltips.",
+    inputSchema: withCommonProperties(
+        schema(
+            ["pid": pidProperty].merging(pointProperties("the pointer rests on")) { a, _ in a },
+            required: ["pid", "x", "y"]))
+)
+
 let refreshTool = Tool(
     name: "handsfree_refresh_traversal",
     description: "Traverses the app's accessibility tree without acting.",
@@ -194,5 +219,5 @@ let refreshTool = Tool(
 let allTools = [
     openAppTool, listAppsTool, clickTool, typeTool, pressKeyTool, scrollTool, setValueTool, pressAXTool,
     setSelectedTool,
-    refreshTool,
+    dragTool, hoverTool, refreshTool,
 ]

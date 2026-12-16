@@ -15,7 +15,7 @@ struct ToolSchemaTests {
                 "handsfree_type_and_traverse", "handsfree_press_key_and_traverse",
                 "handsfree_scroll_and_traverse", "handsfree_set_value_and_traverse",
                 "handsfree_press_ax_and_traverse", "handsfree_set_selected_and_traverse",
-                "handsfree_refresh_traversal",
+                "handsfree_drag_and_traverse", "handsfree_hover_and_traverse", "handsfree_refresh_traversal",
             ])
     }
 
@@ -33,5 +33,7 @@ struct ToolSchemaTests {
         #expect(required(setValueTool) == ["pid", "x", "y", "value"])
         #expect(required(openAppTool) == ["identifier"])
         #expect(required(pressKeyTool) == ["pid", "keyName"])
+        #expect(required(dragTool) == ["pid", "fromX", "fromY", "toX", "toY"])
+        #expect(required(hoverTool) == ["pid", "x", "y"])
     }
 }
