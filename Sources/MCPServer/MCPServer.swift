@@ -1790,6 +1790,7 @@ func setupAndStartServer() async throws -> Server {
         var savedCursorPos: CGPoint?
         var guardEngaged = false
         var pressedWithModifiers = false
+        var pasteboardSnapshot: PasteboardSnapshot?  // the user's clipboard, when the text was pasted
         func restoreInput() {
             if guardEngaged {
                 InputGuard.shared.disengage()
@@ -1807,6 +1808,10 @@ func setupAndStartServer() async throws -> Server {
             }
             savedCursorPos = nil
             savedFrontmostApp = nil
+            if let snapshot = pasteboardSnapshot {
+                restorePasteboard(snapshot)
+                pasteboardSnapshot = nil
+            }
             // Last: the cursor-restore event above is built from the current state and would hold them again
             if pressedWithModifiers {
                 releaseModifiers()
@@ -1954,7 +1959,13 @@ func setupAndStartServer() async throws -> Server {
 
                 // Optional chained actions: type text and/or press a key after the click
                 if let textToType = params.arguments?["text"]?.stringValue, !textToType.isEmpty {
-                    additionalActions.append(.type(text: textToType))
+                    let paste = try getOptionalBool(from: params.arguments, key: "paste")
+                    let input = await textInputAction(textToType, requested: paste)
+                    additionalActions.append(input.action)
+                    if let snapshot = input.snapshot {
+                        pasteboardSnapshot = snapshot
+                        pressedWithModifiers = true
+                    }
                 }
                 if let keyName = params.arguments?["pressKey"]?.stringValue, !keyName.isEmpty {
                     let keyFlags = try parseFlags(from: params.arguments?["pressKeyModifiers"])
@@ -1967,7 +1978,13 @@ func setupAndStartServer() async throws -> Server {
                     throw MCPError.invalidParams("Missing required 'pid' for type tool")
                 }
                 let text = try getRequiredString(from: params.arguments, key: "text")
-                primaryAction = .input(action: .type(text: text))
+                let paste = try getOptionalBool(from: params.arguments, key: "paste")
+                let input = await textInputAction(text, requested: paste)
+                primaryAction = .input(action: input.action)
+                if let snapshot = input.snapshot {
+                    pasteboardSnapshot = snapshot
+                    pressedWithModifiers = true
+                }
                 options.pidForTraversal = reqPid
                 options.traverseBefore = true
                 hasDiff = true

@@ -511,6 +511,32 @@ def test_invalid_modifier(client: MCPClient, pid: int) -> bool:
     return False
 
 
+def test_paste(client: MCPClient, pid: int) -> bool:
+    """Long text goes through the clipboard: fast, complete, and the user's clipboard comes back."""
+    section("Test: long text is pasted, clipboard restored")
+    area = _first(_elements(client, pid), "AXTextArea")
+    if not area:
+        info("Skipped: no text area in this app")
+        return True
+    subprocess.run(["pbcopy"], input="ORIGINAL", text=True, check=True)
+    client.call_tool("handsfree_set_value_and_traverse", {"pid": pid, **_box(area), "value": ""})
+    client.call_tool("handsfree_click_and_traverse", {"pid": pid, **_box(area)})
+    start = time.time()
+    result = client.call_tool("handsfree_type_and_traverse", {"pid": pid, "text": "x" * 1000})
+    elapsed = time.time() - start
+    script = 'tell application "TextEdit" to get count of characters of text of front document'
+    typed = subprocess.run(["osascript", "-e", script], capture_output=True, text=True).stdout.strip()
+    clipboard = subprocess.run(["pbpaste"], capture_output=True, text=True).stdout
+    checks = [
+        (f"call succeeded in {elapsed:.1f}s (typing would take 30s)", result.status == "success" and elapsed < 5),
+        (f"field holds 1000 characters (got {typed})", typed == "1000"),
+        (f"clipboard restored (got {clipboard[:20]!r})", clipboard == "ORIGINAL"),
+    ]
+    for name, passed in checks:
+        (ok if passed else fail)(name)
+    return all(passed for _, passed in checks)
+
+
 def test_browser(client: MCPClient) -> bool:
     """Scroll direction and click auto-scroll against scripts/fixtures/long.html in Safari. Opens Safari."""
     section("Test: scrolling in a browser (Safari)")
@@ -716,7 +742,7 @@ def main():
     parser = argparse.ArgumentParser(description="MCP server test client")
     parser.add_argument("--test", choices=[
         "all", "tools", "open", "click", "refresh", "type", "press", "scroll", "cap", "visible",
-        "modifiers", "ax", "badmod", "browser",
+        "modifiers", "ax", "badmod", "paste", "browser",
     ], default="all", help="'browser' opens Safari and is not part of 'all'")
     parser.add_argument("--app", default="TextEdit",
                         help="App to open for tests (default: TextEdit)")
@@ -784,7 +810,10 @@ def main():
             if pid:
                 results.append(("type", test_type(client, pid)))
 
-        for name, test in (("modifiers", test_modifiers), ("ax", test_ax_tools), ("badmod", test_invalid_modifier)):
+        for name, test in (
+            ("modifiers", test_modifiers), ("ax", test_ax_tools), ("badmod", test_invalid_modifier),
+            ("paste", test_paste),
+        ):
             if args.test in ("all", name):
                 if pid is None:
                     pid = test_open_app(client, args.app)
