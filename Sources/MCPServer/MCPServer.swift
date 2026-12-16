@@ -118,6 +118,43 @@ func waitUntil(timeout: TimeInterval, pollNanoseconds: UInt64 = 20_000_000, _ co
     }
 }
 
+/// True for actions whose payload is user text (it may be a password).
+func carriesText(_ action: PrimaryAction) -> Bool {
+    guard case .input(let input) = action else { return false }
+    switch input {
+    case .type, .axSetValue: return true
+    default: return false
+    }
+}
+
+/// Runs `body` with stderr pointed at /dev/null. The SDK logs typed text and AX values verbatim and MCP
+/// clients keep the server's stderr on disk; without a spare descriptor `body` runs unsilenced.
+func withStderrSilenced<T>(_ body: () async -> T) async -> T {
+    fflush(stderr)
+    let saved = dup(STDERR_FILENO)
+    let null = open("/dev/null", O_WRONLY)
+    guard saved >= 0, null >= 0 else {
+        if saved >= 0 { close(saved) }
+        if null >= 0 { close(null) }
+        return await body()
+    }
+    dup2(null, STDERR_FILENO)
+    close(null)
+    let result = await body()
+    fflush(stderr)
+    dup2(saved, STDERR_FILENO)
+    close(saved)
+    return result
+}
+
+/// `performAction`, keeping the text of type and set-value actions out of the log.
+@MainActor
+func runAction(_ action: PrimaryAction, options: ActionOptions) async -> ActionResult {
+    guard carriesText(action) else { return await performAction(action: action, optionsInput: options) }
+    fputs("log: handler(CallTool): sending text (content not logged)\n", stderr)
+    return await withStderrSilenced { await performAction(action: action, optionsInput: options) }
+}
+
 /// A key posted with modifier flags leaves them held in the HID event state, so later typing would arrive as
 /// shortcuts (text typed after Command+A becomes Command+<char>). An empty flagsChanged event releases them.
 func releaseModifiers() {
@@ -2046,7 +2083,7 @@ func setupAndStartServer() async throws -> Server {
                 // Normal single-action path
                 actionResult = await Task { @MainActor in
                     fputs("log: handler(CallTool): executing performAction on MainActor via Task...\n", stderr)
-                    return await performAction(action: primaryAction, optionsInput: options)
+                    return await runAction(primaryAction, options: options)
                 }.value
                 fputs("log: handler(CallTool): performAction task completed.\n", stderr)
                 if isDisruptive { try InputGuard.shared.throwIfCancelled() }
@@ -2061,7 +2098,7 @@ func setupAndStartServer() async throws -> Server {
                 primaryOpts.traverseAfter = false
                 primaryOpts.showDiff = false
                 var primaryResult = await Task { @MainActor in
-                    return await performAction(action: primaryAction, optionsInput: primaryOpts)
+                    return await runAction(primaryAction, options: primaryOpts)
                 }.value
                 if let error = primaryResult.primaryActionError {
                     primaryResult.primaryActionError = "primary action: \(error)"
@@ -2080,7 +2117,7 @@ func setupAndStartServer() async throws -> Server {
                     if isDisruptive { try InputGuard.shared.throwIfCancelled() }
                     additionalResults.append(
                         await Task { @MainActor in
-                            return await performAction(action: .input(action: additionalAction), optionsInput: minOpts)
+                            return await runAction(.input(action: additionalAction), options: minOpts)
                         }.value)
                     if let error = additionalResults[additionalResults.count - 1].primaryActionError {
                         additionalResults[additionalResults.count - 1].primaryActionError =
