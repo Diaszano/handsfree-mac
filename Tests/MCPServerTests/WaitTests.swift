@@ -37,11 +37,11 @@ struct WaitTests {
     @Test func test_waitForElement_stopsWhenAsked() async {
         var calls = 0
         let result = await waitForElement(
-            text: "Nunca", timeout: 5, pollNanoseconds: 1_000_000, shouldStop: { calls >= 2 }
-        ) {
-            calls += 1
-            return loaded
-        }
+            text: "Nunca", timeout: 5, pollNanoseconds: 1_000_000, shouldStop: { calls >= 2 },
+            traverse: {
+                calls += 1
+                return loaded
+            })
         #expect(!result.found)
         #expect(calls == 2)
     }
