@@ -24,11 +24,15 @@ final class InputGuard: @unchecked Sendable {
     var watchdogTimeout: TimeInterval = 30
 
     // MARK: - State
+    // Everything below is shared by the handler, the main thread, the tap thread and the watchdog queue:
+    // read and write it only while holding `lock`.
     private var eventTap: CFMachPort?
     private var tapRunLoop: CFRunLoop?
     private var watchdogTimer: DispatchSourceTimer?
     private let lock = NSLock()
     private var _engaged = false
+    /// Counts engagements, so work started for one (tap thread, watchdog) can tell it has been superseded.
+    private var generation = 0
     private var _cancelled = false
 
     /// Whether the user pressed Esc to cancel the current automation.
@@ -68,26 +72,28 @@ final class InputGuard: @unchecked Sendable {
         }
         _engaged = true
         _cancelled = false
+        generation += 1
+        let startedFor = generation
         lock.unlock()
 
         fputs("log: InputGuard: engaging — \(message)\n", stderr)
 
         // The overlay is AppKit, so it is built on the main thread; the tap runs on its own (see createEventTap).
         if Thread.isMainThread {
-            createEventTap()
-            buildAndShowOverlay(message: Self.overlayMessage(message, tapActive: eventTap != nil))
+            createEventTap(startedFor: startedFor)
+            buildAndShowOverlay(message: Self.overlayMessage(message, tapActive: currentTap() != nil))
         } else {
             DispatchQueue.main.sync {
-                self.createEventTap()
-                self.buildAndShowOverlay(message: Self.overlayMessage(message, tapActive: self.eventTap != nil))
+                self.createEventTap(startedFor: startedFor)
+                self.buildAndShowOverlay(message: Self.overlayMessage(message, tapActive: self.currentTap() != nil))
             }
         }
 
         // Start watchdog timer
-        startWatchdog()
+        startWatchdog(startedFor: startedFor)
 
         fputs(
-            "log: InputGuard: engaged — tap \(eventTap != nil ? "active" : "unavailable, input not blocked"), overlay visible\n",
+            "log: InputGuard: engaged — tap \(currentTap() != nil ? "active" : "unavailable, input not blocked"), overlay visible\n",
             stderr)
     }
 
@@ -99,12 +105,26 @@ final class InputGuard: @unchecked Sendable {
             return
         }
         _engaged = false
+        // Taken in the same critical section that ends the engagement, so a tap or timer set up for the next
+        // engagement is never torn down by this one.
+        let tap = eventTap
+        let loop = tapRunLoop
+        let timer = watchdogTimer
+        eventTap = nil
+        tapRunLoop = nil
+        watchdogTimer = nil
         lock.unlock()
 
         fputs("log: InputGuard: disengaging\n", stderr)
 
-        destroyEventTap()
-        stopWatchdog()
+        // Safe from the tap's own callback (the Esc path): stopping the run loop ends the thread once it returns.
+        if let tap {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            CFMachPortInvalidate(tap)
+            fputs("log: InputGuard: CGEventTap destroyed\n", stderr)
+        }
+        if let loop { CFRunLoopStop(loop) }
+        timer?.cancel()
         hideOverlay()
     }
 
@@ -117,7 +137,18 @@ final class InputGuard: @unchecked Sendable {
 
     /// The tap is served by its own thread: the SDK blocks the main thread (usleep between posted events), and a
     /// tap waiting on a blocked run loop is disabled by the system and cannot see Esc until the action ends.
-    private func createEventTap() {
+    /// True while the engagement that started a tap thread or watchdog is still the current one.
+    static func tapStillWanted(engaged: Bool, generation: Int, startedFor: Int) -> Bool {
+        engaged && generation == startedFor
+    }
+
+    private func currentTap() -> CFMachPort? {
+        lock.lock()
+        defer { lock.unlock() }
+        return eventTap
+    }
+
+    private func createEventTap(startedFor: Int) {
         let ready = DispatchSemaphore(value: 0)
         let thread = Thread { [self] in
             // Build mask incrementally to avoid Swift type-checker timeout.
@@ -152,9 +183,21 @@ final class InputGuard: @unchecked Sendable {
             }
             let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
             CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes)
+            lock.lock()
+            let wanted = Self.tapStillWanted(engaged: _engaged, generation: generation, startedFor: startedFor)
+            if wanted {
+                eventTap = tap
+                tapRunLoop = CFRunLoopGetCurrent()
+            }
+            lock.unlock()
+            guard wanted else {
+                // The call ended while this thread was starting: nobody is left to destroy the tap
+                CFMachPortInvalidate(tap)
+                fputs("log: InputGuard: engagement already over, CGEventTap dropped\n", stderr)
+                ready.signal()
+                return
+            }
             CGEvent.tapEnable(tap: tap, enable: true)
-            eventTap = tap
-            tapRunLoop = CFRunLoopGetCurrent()
             fputs("log: InputGuard: CGEventTap created on its own thread\n", stderr)
             ready.signal()
             CFRunLoopRun()
@@ -165,21 +208,9 @@ final class InputGuard: @unchecked Sendable {
         _ = ready.wait(timeout: .now() + 1)
     }
 
-    /// Safe from the tap's own callback (the Esc path): stopping the run loop ends the thread once it returns.
-    private func destroyEventTap() {
-        if let tap = eventTap {
-            CGEvent.tapEnable(tap: tap, enable: false)
-            CFMachPortInvalidate(tap)
-        }
-        if let loop = tapRunLoop { CFRunLoopStop(loop) }
-        eventTap = nil
-        tapRunLoop = nil
-        fputs("log: InputGuard: CGEventTap destroyed\n", stderr)
-    }
-
     // MARK: - Watchdog
 
-    private func startWatchdog() {
+    private func startWatchdog(startedFor: Int) {
         let timer = DispatchSource.makeTimerSource(queue: .global())
         timer.schedule(deadline: .now() + watchdogTimeout)
         timer.setEventHandler { [weak self] in
@@ -188,12 +219,11 @@ final class InputGuard: @unchecked Sendable {
             self?.disengage()
         }
         timer.resume()
-        watchdogTimer = timer
-    }
-
-    private func stopWatchdog() {
-        watchdogTimer?.cancel()
-        watchdogTimer = nil
+        lock.lock()
+        let wanted = Self.tapStillWanted(engaged: _engaged, generation: generation, startedFor: startedFor)
+        if wanted { watchdogTimer = timer }
+        lock.unlock()
+        if !wanted { timer.cancel() }  // Esc arrived while engaging
     }
 
     // MARK: - Overlay Window
@@ -296,7 +326,7 @@ final class InputGuard: @unchecked Sendable {
     /// Re-enable the tap if macOS auto-disabled it.
     fileprivate func reEnableTapIfNeeded(type: CGEventType) {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            if let tap = eventTap {
+            if let tap = currentTap() {
                 CGEvent.tapEnable(tap: tap, enable: true)
                 fputs(
                     "warning: InputGuard: re-enabled CGEventTap after system disabled it (\(type == .tapDisabledByTimeout ? "timeout" : "user input"))\n",

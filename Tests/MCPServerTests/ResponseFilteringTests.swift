@@ -68,5 +68,14 @@ struct ResponseFilteringTests {
         ]
         #expect(onScreenOnly(elements).compactMap(\.text) == ["in", "File"])
     }
+
+    // An app without windows (Dock, menu bar extras) gives no viewport to judge by: keep the dump whole.
+    @Test func test_onScreenOnly_keepsEverythingWhenTheAppHasNoWindows() {
+        let elements = [
+            EnrichedElementData(role: "AXDockItem", text: "Finder", x: 10, y: 900, width: 50, height: 50),
+            EnrichedElementData(role: "AXList", text: "dock", x: 0, y: 900, width: 800, height: 60),
+        ]
+        #expect(onScreenOnly(elements).count == 2)
+    }
 }
 // swiftlint:enable force_try

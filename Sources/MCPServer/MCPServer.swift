@@ -129,21 +129,45 @@ func carriesText(_ action: PrimaryAction) -> Bool {
 
 /// Runs `body` with stderr pointed at /dev/null. The SDK logs typed text and AX values verbatim and MCP
 /// clients keep the server's stderr on disk; without a spare descriptor `body` runs unsilenced.
-func withStderrSilenced<T>(_ body: () async -> T) async -> T {
+private let stderrSilenceLock = NSLock()
+private var stderrSilenceDepth = 0
+private var stderrSavedDescriptor: Int32 = -1
+
+/// Points stderr at /dev/null until the matching `restoreStderr()`. Counted, because tool calls can overlap:
+/// a second call saving "the current stderr" would save /dev/null and later restore it for good.
+func silenceStderr() {
+    stderrSilenceLock.lock()
+    defer { stderrSilenceLock.unlock() }
+    stderrSilenceDepth += 1
+    guard stderrSilenceDepth == 1 else { return }
     fflush(stderr)
     let saved = dup(STDERR_FILENO)
     let null = open("/dev/null", O_WRONLY)
     guard saved >= 0, null >= 0 else {
         if saved >= 0 { close(saved) }
         if null >= 0 { close(null) }
-        return await body()
+        return
     }
     dup2(null, STDERR_FILENO)
     close(null)
-    let result = await body()
+    stderrSavedDescriptor = saved
+}
+
+func restoreStderr() {
+    stderrSilenceLock.lock()
+    defer { stderrSilenceLock.unlock() }
+    stderrSilenceDepth -= 1
+    guard stderrSilenceDepth == 0, stderrSavedDescriptor >= 0 else { return }
     fflush(stderr)
-    dup2(saved, STDERR_FILENO)
-    close(saved)
+    dup2(stderrSavedDescriptor, STDERR_FILENO)
+    close(stderrSavedDescriptor)
+    stderrSavedDescriptor = -1
+}
+
+func withStderrSilenced<T>(_ body: () async -> T) async -> T {
+    silenceStderr()
+    let result = await body()
+    restoreStderr()
     return result
 }
 
@@ -796,9 +820,11 @@ func diffTraversals(before: ResponseData, after: ResponseData) -> TraversalChang
 /// For actions with diff: returns only the diff (enriched with in_viewport on added elements).
 /// For open/refresh: returns the full traversal (enriched with in_viewport).
 /// Elements inside one of the app's windows, plus menus: the menu bar and open menus sit outside every window
-/// but are clickable. Elements without a frame cannot be placed and are dropped.
+/// but are clickable. Elements without a frame cannot be placed and are dropped. An app with no windows
+/// (the Dock, menu bar extras) gives nothing to judge by, so its dump is returned whole.
 func onScreenOnly<T: VisibleElement>(_ elements: [T]) -> [T] {
-    elements.filter { $0.in_viewport == true || $0.role.hasPrefix("AXMenu") }
+    guard elements.contains(where: { $0.in_viewport != nil }) else { return elements }
+    return elements.filter { $0.in_viewport == true || $0.role.hasPrefix("AXMenu") }
 }
 
 func buildToolResponse(_ result: ActionResult, hasDiff: Bool, onlyVisible: Bool = false) -> ToolResponse {
@@ -1521,6 +1547,18 @@ func findElementByText(root: AXUIElement, text: String, viewport: CGRect, maxDep
 /// scroll toward the target and keep probing until an element with text appears.
 ///
 /// Returns nil when the point is still off-screen after scrolling: clicking there would hit nothing or another app.
+/// Role of the app's element under `point`, nil when nothing of the app is there: outside its windows the app
+/// hit-tests to the bare AXMenuBar (or itself).
+func hittableRole(appElement: AXUIElement, point: CGPoint) -> String? {
+    var hit: AXUIElement?
+    guard AXUIElementCopyElementAtPosition(appElement, Float(point.x), Float(point.y), &hit) == .success, let hit
+    else { return nil }
+    var roleRef: CFTypeRef?
+    AXUIElementCopyAttributeValue(hit, kAXRoleAttribute as CFString, &roleRef)
+    guard let role = roleRef as? String, role != "AXMenuBar", role != "AXApplication" else { return nil }
+    return role
+}
+
 func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
     let appElement = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(appElement, 5.0)
@@ -1539,18 +1577,12 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
         return point
     }
 
-    // Menu bar items and open menus sit outside every window but are already clickable: scrolling for them
-    // would only move the document. Outside its windows the app hit-tests to the bare AXMenuBar.
-    var hit: AXUIElement?
-    if AXUIElementCopyElementAtPosition(appElement, Float(point.x), Float(point.y), &hit) == .success, let hit {
-        var roleRef: CFTypeRef?
-        AXUIElementCopyAttributeValue(hit, kAXRoleAttribute as CFString, &roleRef)
-        if let role = roleRef as? String, role != "AXMenuBar", role != "AXApplication" {
-            fputs(
-                "log: scrollIntoViewIfNeeded: \(role) is hittable at \(point) outside the window, not scrolling\n",
-                stderr)
-            return point
-        }
+    // Menu bar items, open menus and popovers sit outside every window but are already clickable: scrolling
+    // for them would only move the document.
+    if let role = hittableRole(appElement: appElement, point: point) {
+        fputs(
+            "log: scrollIntoViewIfNeeded: \(role) is hittable at \(point) outside the window, not scrolling\n", stderr)
+        return point
     }
 
     // Try to find the element and its text
@@ -1579,7 +1611,7 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
                 let scrollEvent = CGEvent(
                     scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: scrollDirection, wheel2: 0,
                     wheel3: 0)
-            else { return point }
+            else { return nil }
             scrollEvent.location = CGPoint(x: point.x, y: windowBounds.midY)
             scrollEvent.post(tap: .cghidEventTap)
             try? await Task.sleep(nanoseconds: 100_000_000)
@@ -1645,7 +1677,7 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
                 let scrollEvent = CGEvent(
                     scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: scrollDirection, wheel2: 0,
                     wheel3: 0)
-            else { return point }
+            else { return nil }
             scrollEvent.location = CGPoint(x: point.x, y: windowBounds.midY)
             scrollEvent.post(tap: .cghidEventTap)
             try? await Task.sleep(nanoseconds: 150_000_000)
@@ -1677,7 +1709,7 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
                         let se = CGEvent(
                             scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
                             wheel1: scrollDirection > 0 ? linesPerStep : -linesPerStep, wheel2: 0, wheel3: 0)
-                    else { return point }
+                    else { return nil }
                     se.location = CGPoint(x: point.x, y: windowBounds.midY)
                     se.post(tap: .cghidEventTap)
                     try? await Task.sleep(nanoseconds: 150_000_000)
@@ -1687,11 +1719,13 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
                         return fc
                     }
                 }
-                // Use current position as fallback
-                if let frame = getAXElementFrame(element) {
+                // Fall back to where the element is now, but never to a point still outside the window
+                if let frame = getAXElementFrame(element),
+                    windowBounds.contains(CGPoint(x: frame.midX, y: frame.midY))
+                {
                     return CGPoint(x: frame.midX, y: frame.midY)
                 }
-                return point
+                return nil
             }
         }
         fputs("warning: scrollIntoViewIfNeeded: no element appeared after \(maxSteps) scroll steps\n", stderr)
@@ -1970,7 +2004,10 @@ func setupAndStartServer() async throws -> Server {
                     throw MCPError.invalidParams("Scroll delta out of Int32 range")
                 }
                 let scrollPoint = CGPoint(x: x, y: y)
-                if let message = scrollPointError(scrollPoint, windows: getAllWindowBoundsFromAPI(pid: reqPid)) {
+                // A popover or open menu can reach past every window and still be scrollable
+                if let message = scrollPointError(scrollPoint, windows: getAllWindowBoundsFromAPI(pid: reqPid)),
+                    hittableRole(appElement: AXUIElementCreateApplication(reqPid), point: scrollPoint) == nil
+                {
                     throw MCPError.invalidParams(message)
                 }
                 // CGEvent wheels are positive = up/left, the opposite of this tool's contract
