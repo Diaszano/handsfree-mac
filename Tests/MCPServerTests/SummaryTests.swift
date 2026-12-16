@@ -126,7 +126,27 @@ struct SummaryTests {
         let summary = buildCompactSummary(
             toolName: params.name, params: params, toolResponse: stateChangeResponse(), filepath: "/t/a.txt",
             fileSize: 10)
-        #expect(summary.contains("text_changes:\n  'unchecked' -> 'checked'"))
+        #expect(summary.contains("text_changes:\n  state: 'unchecked' -> 'checked'"))
+    }
+
+    @Test func test_summary_stateChangeDoesNotPushOutTextChanges() {
+        var response = stateChangeResponse()
+        let state = response.diff!.modified[0]
+        let texts = (1...3).map { n in
+            DiffModifiedElement(
+                before: state.before, after: state.after,
+                changes: [
+                    DiffAttributeChange(
+                        attributeName: "text", addedText: nil, removedText: nil, oldValue: "old\(n)",
+                        newValue: "new\(n)")
+                ])
+        }
+        response.diff = EnrichedTraversalDiff(added: [], removed: [], modified: [state] + texts)
+        let params = CallTool.Parameters(name: "handsfree_click_and_traverse", arguments: nil)
+        let summary = buildCompactSummary(
+            toolName: params.name, params: params, toolResponse: response, filepath: "/t/a.txt", fileSize: 10)
+        #expect(summary.contains("text_changes:\n  'old1' -> 'new1'\n  'old2' -> 'new2'\n  'old3' -> 'new3'"))
+        #expect(!summary.contains("'unchecked' -> 'checked'"))
     }
 
     @Test func test_visibleElements_showState() {

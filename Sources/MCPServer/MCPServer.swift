@@ -214,8 +214,11 @@ func runStep(_ action: PrimaryAction, options: ActionOptions, before: Bool, afte
         outcome.openResult = result.openResult
         outcome.primaryActionError = result.primaryActionError
     }
-    outcome.traversalPid = options.pidForTraversal ?? outcome.openResult?.pid
-    if after { (outcome.traversalAfter, outcome.traversalAfterError) = read(outcome.traversalPid) }
+    outcome.traversalPid = outcome.openResult?.pid ?? options.pidForTraversal
+    // A failed open has no app to read: its own error is the whole story
+    if after, outcome.traversalPid != nil || outcome.primaryActionError == nil {
+        (outcome.traversalAfter, outcome.traversalAfterError) = read(outcome.traversalPid)
+    }
     return outcome
 }
 
@@ -1252,18 +1255,24 @@ func buildCompactSummary(
     // Append notable text changes from diff (up to 3, truncated)
     if let diff = toolResponse.diff {
         var textChanges: [String] = []
+        var stateChanges: [String] = []
 
         for mod in diff.modified.prefix(5) {
             // A move ("frame") is in the dump with its new coordinates; the summary lists what changed meaning
             for change in mod.changes where change.attributeName != "frame" {
                 let oldVal = truncate(change.oldValue ?? change.removedText ?? "", maxLen: 60)
                 let newVal = truncate(change.newValue ?? change.addedText ?? "", maxLen: 60)
-                if !oldVal.isEmpty || !newVal.isEmpty {
+                guard !oldVal.isEmpty || !newVal.isEmpty else { continue }
+                if change.attributeName == "state" {
+                    stateChanges.append("  state: '\(oldVal)' -> '\(newVal)'")
+                } else {
                     textChanges.append("  '\(oldVal)' -> '\(newVal)'")
                 }
             }
             if textChanges.count >= 3 { break }
         }
+        // Text first: a focus that moved must not push a changed text out of the three lines
+        textChanges += stateChanges
 
         if !textChanges.isEmpty {
             lines.append("text_changes:")

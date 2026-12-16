@@ -53,6 +53,8 @@ Como saber que deu certo:
 - Fazer fork do SDK ou mudar a revisão fixada no `Package.swift`.
 - Tirar a leitura da thread principal (continua em `@MainActor`, como hoje).
 - Limites da leitura: continuam 2000 elementos, 200 filhos por contêiner, profundidade 100, 5 s.
+  Um app que não responde a nenhuma chamada dentro do limite devolve o erro
+  "The application with PID N is not answering accessibility requests.", não um dump vazio.
 
 ## O que seria fracasso mesmo funcionando
 

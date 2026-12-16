@@ -5,6 +5,14 @@ import Testing
 @testable import handsfree_mac
 
 struct BeforeStateTests {
+    @MainActor @Test func test_runStep_failedOpenReportsOnlyTheOpenError() async {
+        var options = ActionOptions()
+        options.showAnimation = false
+        let outcome = await runStep(.open(identifier: "NoSuchApp-zzz"), options: options, before: false, after: true)
+        #expect(outcome.primaryActionError != nil)
+        #expect(outcome.traversalAfterError == nil)
+    }
+
     private let window = CGRect(x: 0, y: 0, width: 800, height: 600)
 
     @Test func test_composedFinalOptions_keepVisibilityAndPid() {

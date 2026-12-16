@@ -4,6 +4,7 @@ import ApplicationServices
 enum TraversalError: Error, LocalizedError {
     case accessibilityDenied
     case appNotFound(pid: pid_t)
+    case appNotResponding(pid: pid_t)
 
     var errorDescription: String? {
         switch self {
@@ -12,6 +13,8 @@ enum TraversalError: Error, LocalizedError {
                 "Accessibility access is denied. Please grant permissions in System Settings > Privacy & Security > Accessibility."
         case .appNotFound(let pid):
             return "No running application found with PID \(pid)."
+        case .appNotResponding(let pid):
+            return "The application with PID \(pid) is not answering accessibility requests."
         }
     }
 }
@@ -51,7 +54,8 @@ func stateTokens(role: String, enabled: Bool?, focused: Bool?, selected: Bool?, 
     // No "collapsed": apps answer AXExpanded = false for almost every element, so it would be on every line
     if expanded == true { tokens.append("expanded") }
     if !checkableRoles.contains(role), let value, value.isFinite {
-        tokens.append("value:" + String(format: "%g", value))
+        // Up to 4 decimals and no exponent: 1234567 must not read as 1.23457e+06
+        tokens.append("value:" + String(format: "%.15g", (value * 10000).rounded() / 10000))
     }
     return tokens
 }
@@ -145,7 +149,7 @@ private let batchedAttributes =
         kAXEnabledAttribute, kAXFocusedAttribute, kAXSelectedAttribute, kAXExpandedAttribute,
     ] as CFArray
 
-private struct ElementAttributes {
+struct ElementAttributes {
     var role = "AXUnknown"
     var roleDescription: String?
     var textParts: [String?] = []
@@ -155,9 +159,13 @@ private struct ElementAttributes {
 
     init(_ element: AXUIElement) {
         var valuesRef: CFArray?
-        guard AXUIElementCopyMultipleAttributeValues(element, batchedAttributes, [], &valuesRef) == .success,
-            let values = valuesRef as? [AnyObject], values.count == 13
-        else { return }
+        let read = AXUIElementCopyMultipleAttributeValues(element, batchedAttributes, [], &valuesRef) == .success
+        self.init(values: read ? valuesRef as? [AnyObject] ?? [] : [])
+    }
+
+    /// `values` in the order of `batchedAttributes`.
+    init(values: [AnyObject]) {
+        guard values.count == 13 else { return }
         // A missing attribute comes back as an AXValue holding the error, which none of these casts accept
         func string(_ index: Int) -> String? { values[index] as? String }
         func bool(_ index: Int) -> Bool? { (values[index] as? NSNumber)?.boolValue }
@@ -222,6 +230,11 @@ func traverseApp(pid: pid_t, onlyVisibleElements: Bool = false) throws -> Respon
         guard depth <= maxDepth, visited.insert(element).inserted else { continue }
 
         let attributes = ElementAttributes(element)
+        // Each call to an app that stopped answering waits out the 5 s messaging timeout: do not make another
+        if Date().timeIntervalSince(start) >= maxSeconds {
+            statistics.truncated = true
+            break
+        }
         let text = combinedText(attributes.textParts)
         var data = ElementData(role: displayRole(role: attributes.role, roleDescription: attributes.roleDescription))
         data.text = text
@@ -260,6 +273,8 @@ func traverseApp(pid: pid_t, onlyVisibleElements: Bool = false) throws -> Respon
             for child in children { queue.append((child, depth + 1)) }
         }
     }
+
+    if collected.isEmpty, statistics.truncated { throw TraversalError.appNotResponding(pid: pid) }
 
     let sorted = collected.enumerated().sorted { left, right in
         let (a, b) = (left.element.data, right.element.data)

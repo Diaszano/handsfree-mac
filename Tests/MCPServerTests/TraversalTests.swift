@@ -62,11 +62,40 @@ struct TraversalTests {
         #expect(store.assign(pid: 2, elements: [a]) == ["e1"])  // counted per PID
     }
 
-    @MainActor @Test func test_store_evictsOldestPid() {
+    @MainActor @Test func test_store_evictsLeastRecentlyReadPid() {
         let store = ElementStore(maxPids: 8)
-        for pid in 1...9 { _ = store.assign(pid: pid_t(pid), elements: [AXUIElementCreateApplication(200)]) }
-        #expect(store.element(pid: 1, id: "e1") == nil)
-        #expect(store.element(pid: 9, id: "e1") != nil)
+        func read(_ pid: Int) { _ = store.assign(pid: pid_t(pid), elements: [AXUIElementCreateApplication(200)]) }
+        for pid in 1...8 { read(pid) }
+        read(1)  // pid 1 is now the most recent, pid 2 the oldest
+        read(9)
+        #expect(store.element(pid: 2, id: "e1") == nil)
+        for pid in [1, 3, 8, 9] { #expect(store.element(pid: pid_t(pid), id: "e1") != nil) }
+    }
+
+    @Test func test_elementAttributes_mapBatchedValuesByPosition() {
+        var point = CGPoint(x: 10, y: 20)
+        var size = CGSize(width: 30, height: 40)
+        let missing = NSNull()  // stands for the error object AX returns for an absent attribute
+        let values: [AnyObject] = [
+            "AXCheckBox" as NSString, "caixa" as NSString, 1 as NSNumber, "Title" as NSString, "Desc" as NSString,
+            "Label" as NSString, "Help" as NSString, AXValueCreate(.cgPoint, &point)!, AXValueCreate(.cgSize, &size)!,
+            false as NSNumber, true as NSNumber, missing, true as NSNumber,
+        ]
+        let attributes = ElementAttributes(values: values)
+        #expect(attributes.role == "AXCheckBox" && attributes.roleDescription == "caixa")
+        #expect(attributes.textParts == [nil, "Title", "Desc", "Label", "Help"])  // a number is not text
+        #expect(attributes.position == point && attributes.size == size)
+        #expect(attributes.state == ["disabled", "focused", "checked", "expanded"])
+    }
+
+    @Test func test_elementAttributes_wrongCountReadsNothing() {
+        #expect(ElementAttributes(values: ["AXButton" as NSString]).role == "AXUnknown")
+    }
+
+    @Test func test_stateTokens_valueHasNoExponentAndFewDecimals() {
+        #expect(tokens("AXSlider", value: 1_234_567) == ["value:1234567"])
+        #expect(tokens("AXSlider", value: 0.5) == ["value:0.5"])
+        #expect(tokens("AXSlider", value: 1.0 / 3) == ["value:0.3333"])
     }
 
     @MainActor @Test func test_traverseApp_unknownPidThrowsAppNotFound() {
