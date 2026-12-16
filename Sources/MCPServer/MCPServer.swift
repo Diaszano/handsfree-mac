@@ -1832,7 +1832,10 @@ func setupAndStartServer() async throws -> Server {
             switch params.name {
             case openAppTool.name:
                 let identifier = try getRequiredString(from: params.arguments, key: "identifier")
-                primaryAction = .open(identifier: identifier)
+                primaryAction = .open(
+                    identifier: resolveAppIdentifier(
+                        identifier, running: runningAppNames(), searchDirs: extraAppSearchDirs,
+                        exists: { FileManager.default.fileExists(atPath: $0) }))
 
             case clickTool.name:
                 guard let reqPid = pidForOptions else {
