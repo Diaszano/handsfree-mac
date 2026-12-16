@@ -1911,7 +1911,7 @@ func setupAndStartServer() async throws -> Server {
                 if let keyName = params.arguments?["pressKey"]?.stringValue, !keyName.isEmpty {
                     let keyFlags = try parseFlags(from: params.arguments?["pressKeyModifiers"])
                     pressedWithModifiers = pressedWithModifiers || !keyFlags.isEmpty
-                    additionalActions.append(.press(keyName: keyName, flags: keyFlags))
+                    additionalActions.append(.press(keyName: await resolveKeyName(keyName), flags: keyFlags))
                 }
 
             case typeTool.name:
@@ -1928,7 +1928,7 @@ func setupAndStartServer() async throws -> Server {
                 if let keyName = params.arguments?["pressKey"]?.stringValue, !keyName.isEmpty {
                     let keyFlags = try parseFlags(from: params.arguments?["pressKeyModifiers"])
                     pressedWithModifiers = pressedWithModifiers || !keyFlags.isEmpty
-                    additionalActions.append(.press(keyName: keyName, flags: keyFlags))
+                    additionalActions.append(.press(keyName: await resolveKeyName(keyName), flags: keyFlags))
                 }
 
             case pressKeyTool.name:
@@ -1939,7 +1939,7 @@ func setupAndStartServer() async throws -> Server {
                 let flags = try parseFlags(from: params.arguments?["modifierFlags"])
                 pressedWithModifiers = !flags.isEmpty
                 fputs("log: handler(CallTool): parsed modifierFlags: \(flags)\n", stderr)
-                primaryAction = .input(action: .press(keyName: keyName, flags: flags))
+                primaryAction = .input(action: .press(keyName: await resolveKeyName(keyName), flags: flags))
                 options.pidForTraversal = reqPid
                 options.traverseBefore = true
                 hasDiff = true
