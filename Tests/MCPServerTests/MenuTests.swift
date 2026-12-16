@@ -57,10 +57,18 @@ struct MenuTests {
 
     // An inactive app has no key window, so AppKit disables its document commands and a press does nothing
     @Test func test_shouldActivateForMenu() {
-        #expect(shouldActivateForMenu(appIsActive: false, error: .disabled(path: ["A", "B"])))
-        #expect(!shouldActivateForMenu(appIsActive: true, error: .disabled(path: ["A", "B"])))
-        #expect(!shouldActivateForMenu(appIsActive: false, error: nil))
-        #expect(!shouldActivateForMenu(appIsActive: false, error: .missing(wanted: "X", walked: [], available: [])))
+        // Values first, then plain comparisons: CI's toolchain reported `!call(error: .disabled(…))` inside
+        // #expect as "not evaluated" and failed it, though the call returns false
+        let disabled = MenuError.disabled(path: ["A", "B"])
+        let missing = MenuError.missing(wanted: "X", walked: [], available: [])
+        let inBackground = shouldActivateForMenu(appIsActive: false, error: disabled)
+        let inFront = shouldActivateForMenu(appIsActive: true, error: disabled)
+        let noError = shouldActivateForMenu(appIsActive: false, error: nil)
+        let wrongTitle = shouldActivateForMenu(appIsActive: false, error: missing)
+        #expect(inBackground == true)
+        #expect(inFront == false)
+        #expect(noError == false)
+        #expect(wrongTitle == false)
     }
 
     private struct Node {
