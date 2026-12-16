@@ -616,9 +616,9 @@ def test_browser(client: MCPClient) -> bool:
     time.sleep(2)
     pid = client.call_tool("handsfree_open_application_and_traverse", {"identifier": "Safari"}).pid
 
-    def line(label: str) -> Optional[dict]:
+    def line(label: str, role: str = "AXButton") -> Optional[dict]:
         for _ in range(5):  # the web content is briefly missing from the tree right after a page update
-            found = _first(_elements(client, pid), "AXButton", label)
+            found = _first(_elements(client, pid), role, label)
             if found:
                 return found
             time.sleep(0.4)
@@ -631,6 +631,13 @@ def test_browser(client: MCPClient) -> bool:
     window = _first(_elements(client, pid), "AXWindow")
     center = {"pid": pid, "x": window["x"] + window["width"] // 2, "y": window["y"] + window["height"] // 2}
     checks = []
+
+    box = line("ESTADO", "AXCheckBox")
+    toggled = client.call_tool("handsfree_click_and_traverse", {"pid": pid, **_box(box)}) if box else None
+    diff = open(toggled.file).read() if toggled and toggled.file else ""
+    checks.append(("ticking a checkbox shows as a state change in the diff",
+                   any(l.startswith("~") and "state: 'unchecked' -> 'checked'" in l for l in diff.splitlines())))
+    checks.append(("the summary lists the state change", "'unchecked' -> 'checked'" in (toggled.raw if toggled else "")))
 
     loader = line("CARREGAR")
     result = client.call_tool("handsfree_click_and_traverse", {"pid": pid, **_box(loader), "waitFor": "CARREGADO"})

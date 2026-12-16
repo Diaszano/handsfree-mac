@@ -25,8 +25,9 @@ Esta etapa troca só a leitura. As etapas seguintes (fora deste documento) usam 
 
 1. Cada elemento lido guarda sua `AXUIElement` e recebe um id (`e1`, `e2`, ...) estável entre leituras do mesmo
    app enquanto o app mantiver o mesmo elemento.
-2. O dump mostra estado: `disabled`, `focused`, `selected`, `checked`/`unchecked`, `expanded`/`collapsed`, e
-   `value:N` para valores numéricos.
+2. O dump mostra estado: `disabled`, `focused`, `selected`, `checked`/`unchecked`/`mixed`, `expanded`, e
+   `value:N` para valores numéricos. Não existe `collapsed`: os apps respondem `AXExpanded = false` para quase
+   todo elemento (755 de 857 numa janela do Safari), então fechado é o padrão e não se imprime.
 3. Ler a árvore não ativa o app nem muda o app da frente.
 4. Menos chamadas por elemento: atributos lidos em lote (`AXUIElementCopyMultipleAttributeValues`);
    `AXWindows` e `AXMainWindow` lidos só na raiz.
@@ -89,8 +90,7 @@ consequências que entram no plano:
 `ElementData` ganha:
 
 - `id: String?` (`e42`);
-- `state: [String]` (tokens na ordem fixa: `disabled focused selected checked|unchecked expanded|collapsed
-  value:N`).
+- `state: [String]` (tokens na ordem fixa: `disabled focused selected checked|unchecked|mixed expanded value:N`).
 
 `Statistics` mantém só o que o servidor usa (`count`, `truncated`); o resto
 dos contadores do SDK não é lido em lugar nenhum.
@@ -116,7 +116,7 @@ do SDK, exceto pelos objetivos acima:
 
 Estado: `checked`/`unchecked` só para `AXCheckBox`, `AXRadioButton` e `AXSwitch` (valor 1 ou 0). `value:N`
 para qualquer outro `AXValue` numérico. `disabled` quando `AXEnabled` é falso. Os demais quando o atributo é
-verdadeiro (`collapsed` quando `AXExpanded` existe e é falso).
+verdadeiro.
 
 ### Guarda de referências
 

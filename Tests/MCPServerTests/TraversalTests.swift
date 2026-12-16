@@ -32,9 +32,15 @@ struct TraversalTests {
     @Test func test_stateTokens_orderAndCheckbox() {
         #expect(
             tokens("AXCheckBox", enabled: false, focused: true, selected: true, expanded: false, value: 1)
-                == ["disabled", "focused", "selected", "checked", "collapsed"])
+                == ["disabled", "focused", "selected", "checked"])
         #expect(tokens("AXRadioButton", enabled: true, expanded: true, value: 0) == ["unchecked", "expanded"])
         #expect(tokens("AXSwitch", value: 2) == ["mixed"])
+    }
+
+    @Test func test_stateTokens_collapsedIsTheDefault() {
+        // Apps answer AXExpanded = false for nearly every element (755 of 857 in a Safari window)
+        #expect(tokens("AXDisclosureTriangle", expanded: false).isEmpty)
+        #expect(tokens("AXDisclosureTriangle", expanded: true) == ["expanded"])
     }
 
     @Test func test_stateTokens_numericValue() {

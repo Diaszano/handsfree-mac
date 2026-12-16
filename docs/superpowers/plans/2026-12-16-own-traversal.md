@@ -17,7 +17,7 @@
 - Depois de recompilar, **não** chamar as ferramentas `mcp__handsfree*` da sessão: testar com `python3 scripts/test_mcp.py`.
 - Nenhuma mudança no schema das ferramentas (`Sources/MCPServer/Tools.swift` não muda).
 - Formato da linha do dump preservado: `[Role] "text" x:N y:N w:W h:H visible`. Tokens novos só depois de `visible`.
-- Estado só é impresso quando foge do padrão. Ordem fixa dos tokens: `disabled focused selected checked|unchecked|mixed expanded|collapsed value:N`.
+- Estado só é impresso quando foge do padrão. Ordem fixa dos tokens: `disabled focused selected checked|unchecked|mixed expanded value:N` (sem `collapsed`: ver a spec).
 - Limites da leitura iguais aos de hoje: 2000 elementos, 200 filhos por contêiner, profundidade 100, 5 s.
 - A leitura continua em `@MainActor`.
 - `Package.swift` não muda.
@@ -474,7 +474,7 @@ Expected: nenhum app mais lento; pelo menos um com razão de 2x ou mais. Se algu
 
 - [ ] **Step 2: Documentar os tokens de estado**
 
-Na linha `- file:` de `serverInstructions`, o formato passa a ser `[Role] "text" x:N y:N w:W h:H visible [state]`, seguido de uma frase: `State tokens appear only when not default: disabled, focused, selected, checked, unchecked, mixed, expanded, collapsed, value:N.` A mesma informação entra em `README.md`, `llms.txt` (seção "Key Implementation Details"; aproveitar e corrigir "exposes nine tools" para doze) e `CLAUDE.md` (seção "MCP Response Files"). Em `llms.txt`, a frase sobre o SDK passa a dizer que ele faz só a entrada e a abertura de apps.
+Na linha `- file:` de `serverInstructions`, o formato passa a ser `[Role] "text" x:N y:N w:W h:H visible [state]`, seguido de uma frase: `State tokens appear only when not default: disabled, focused, selected, checked, unchecked, mixed, expanded, value:N.` A mesma informação entra em `README.md`, `llms.txt` (seção "Key Implementation Details"; aproveitar e corrigir "exposes nine tools" para doze) e `CLAUDE.md` (seção "MCP Response Files"). Em `llms.txt`, a frase sobre o SDK passa a dizer que ele faz só a entrada e a abertura de apps.
 
 - [ ] **Step 3: Verificação final**
 

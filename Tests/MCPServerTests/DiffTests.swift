@@ -75,4 +75,43 @@ struct DiffTests {
             role: "AXButton", text: "Comprar", x: 1, y: 1, width: 5, height: 5, in_viewport: true)
         #expect(newlyVisible(before: [one], after: [one, one, one]).count == 2)
     }
+
+    private func el(_ id: String?, _ text: String, x: Double = 0, state: [String] = []) -> ElementData {
+        ElementData(role: "AXCheckBox", text: text, x: x, y: 0, width: 100, height: 20, id: id, state: state)
+    }
+
+    @Test func test_diff_stateChangeIsModified() {
+        let d = diffTraversals(
+            before: response([el("e1", "Wi-Fi", state: ["unchecked"])]),
+            after: response([el("e1", "Wi-Fi", state: ["checked"])]))
+        #expect(d.modified.count == 1 && d.added.isEmpty && d.removed.isEmpty)
+    }
+
+    @Test func test_diff_sameIdBigMoveIsNoChange() {
+        let d = diffTraversals(before: response([el("e1", "a", x: 0)]), after: response([el("e1", "a", x: 300)]))
+        #expect(d.added.isEmpty && d.removed.isEmpty && d.modified.isEmpty)
+    }
+
+    @Test func test_diff_recreatedElementFallsBackToPosition() {
+        // The app rebuilt the element (new id) in the same place
+        let d = diffTraversals(before: response([el("e1", "a")]), after: response([el("e7", "b")]))
+        #expect(d.modified.count == 1 && d.added.isEmpty && d.removed.isEmpty)
+    }
+
+    @Test func test_diff_idMatchWinsOverNearerNeighbour() {
+        let d = diffTraversals(
+            before: response([el("e1", "a", x: 0)]),
+            after: response([el("e2", "a", x: 1), el("e1", "a2", x: 200)]))
+        #expect(d.modified.map(\.after.text) == ["a2"])
+        #expect(d.added.map(\.id) == ["e2"])
+    }
+
+    @Test func test_buildToolResponse_reportsStateChange() {
+        let result = ActionOutcome(
+            traversalBefore: response([el("e1", "Wi-Fi", state: ["unchecked"])]),
+            traversalAfter: response([el("e1", "Wi-Fi", state: ["focused", "checked"])]))
+        let changes = buildToolResponse(result, hasDiff: true).diff?.modified.first?.changes ?? []
+        #expect(changes.map(\.attributeName) == ["state"])
+        #expect(changes.first?.oldValue == "unchecked" && changes.first?.newValue == "focused checked")
+    }
 }

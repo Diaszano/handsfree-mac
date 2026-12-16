@@ -283,6 +283,7 @@ struct EnrichedElementData: Codable {
     var width: Double?
     var height: Double?
     var in_viewport: Bool?
+    var state: [String] = []
 }
 // swiftlint:enable identifier_name
 
@@ -309,6 +310,7 @@ struct DiffElementData: Codable {
     var y: Double?
     var width: Double?
     var height: Double?
+    var state: [String] = []
 }
 // swiftlint:enable identifier_name
 
@@ -684,7 +686,7 @@ func enrichResponseData(_ response: ResponseData, windowBounds: CGRect?, allWind
             role: element.role, text: element.text,
             x: element.x, y: element.y,
             width: element.width, height: element.height,
-            in_viewport: inViewport
+            in_viewport: inViewport, state: element.state
         )
     }
     return EnrichedResponseData(
@@ -803,8 +805,9 @@ struct TraversalChanges {
     var modified: [ElementChange] = []
 }
 
-/// Diff two traversals: elements match by role and position (within 5pt, nearest wins) or, when both
-/// lack a position, by equal text. Pure moves are not changes; only text changes become `modified`.
+/// Diff two traversals: elements match by id (the app still holds the same element), then by role and
+/// position (within 5pt, nearest wins) or, when both lack a position, by equal text: apps that rebuild their
+/// elements on every change give them new ids. Pure moves are not changes; a text or state change is `modified`.
 func diffTraversals(before: ResponseData, after: ResponseData) -> TraversalChanges {
     let tolerance = 5.0
     func cellKey(_ role: String, _ x: Double, _ y: Double) -> String {
@@ -822,8 +825,20 @@ func diffTraversals(before: ResponseData, after: ResponseData) -> TraversalChang
     }
     var matched = Set<Int>()
     var changes = TraversalChanges()
+    func pair(_ b: ElementData, with match: Int) {
+        matched.insert(match)
+        let a = after.elements[match]
+        if b.text != a.text || b.state != a.state { changes.modified.append(ElementChange(before: b, after: a)) }
+    }
 
+    var byId: [String: Int] = [:]
+    for (i, a) in after.elements.enumerated() { if let id = a.id { byId[id] = i } }
+    var unmatchedBefore: [ElementData] = []
     for b in before.elements {
+        if let id = b.id, let match = byId[id] { pair(b, with: match) } else { unmatchedBefore.append(b) }
+    }
+
+    for b in unmatchedBefore {
         var best: Int?
         if let bx = b.x, let by = b.y {
             var bestDistance = Double.greatestFiniteMagnitude
@@ -848,9 +863,7 @@ func diffTraversals(before: ResponseData, after: ResponseData) -> TraversalChang
             changes.removed.append(b)
             continue
         }
-        matched.insert(match)
-        let a = after.elements[match]
-        if b.text != a.text { changes.modified.append(ElementChange(before: b, after: a)) }
+        pair(b, with: match)
     }
     changes.added = after.elements.enumerated().filter { !matched.contains($0.offset) }.map(\.element)
     return changes
@@ -933,7 +946,7 @@ func buildToolResponse(
             .map {
                 DiffElementData(
                     role: $0.role, text: $0.text, in_viewport: $0.in_viewport, x: $0.x, y: $0.y, width: $0.width,
-                    height: $0.height)
+                    height: $0.height, state: $0.state)
             }
         response.diff = EnrichedTraversalDiff(added: added, removed: [], modified: [])
     } else if hasDiff, let beforeTraversal = result.traversalBefore, let afterTraversal = result.traversalAfter {
@@ -954,7 +967,7 @@ func buildToolResponse(
                 let text = afterText.text(for: element)
                 return DiffElementData(
                     role: element.role, text: text, in_viewport: inViewport,
-                    x: element.x, y: element.y, width: element.width, height: element.height)
+                    x: element.x, y: element.y, width: element.width, height: element.height, state: element.state)
             }
             .filter { !isStructuralNoise($0.role, text: $0.text) }
 
@@ -964,7 +977,7 @@ func buildToolResponse(
                 let text = beforeText.text(for: element)
                 return DiffElementData(
                     role: element.role, text: text, in_viewport: nil,
-                    x: element.x, y: element.y, width: element.width, height: element.height)
+                    x: element.x, y: element.y, width: element.width, height: element.height, state: element.state)
             }
             .filter { !isStructuralNoise($0.role, text: $0.text) }
 
@@ -973,11 +986,20 @@ func buildToolResponse(
         for mod in rawDiff.modified {
             if isScrollBarNoise(mod.before.role) || isScrollBarNoise(mod.after.role) { continue }
 
-            let diffChanges = [
-                DiffAttributeChange(
-                    attributeName: "text", addedText: nil, removedText: nil,
-                    oldValue: mod.before.text, newValue: mod.after.text)
-            ]
+            var diffChanges: [DiffAttributeChange] = []
+            if mod.before.text != mod.after.text {
+                diffChanges.append(
+                    DiffAttributeChange(
+                        attributeName: "text", addedText: nil, removedText: nil,
+                        oldValue: mod.before.text, newValue: mod.after.text))
+            }
+            if mod.before.state != mod.after.state {
+                diffChanges.append(
+                    DiffAttributeChange(
+                        attributeName: "state", addedText: nil, removedText: nil,
+                        oldValue: mod.before.state.joined(separator: " "),
+                        newValue: mod.after.state.joined(separator: " ")))
+            }
 
             let beforeVP: Bool?
             if let x = mod.before.x, let y = mod.before.y, !allWindowBounds.isEmpty {
@@ -1243,13 +1265,12 @@ func buildCompactSummary(
         var textChanges: [String] = []
 
         for mod in diff.modified.prefix(5) {
+            // Every change is a text or a state change
             for change in mod.changes {
-                if change.attributeName == "text" || change.attributeName == "AXValue" {
-                    let oldVal = truncate(change.oldValue ?? change.removedText ?? "", maxLen: 60)
-                    let newVal = truncate(change.newValue ?? change.addedText ?? "", maxLen: 60)
-                    if !oldVal.isEmpty || !newVal.isEmpty {
-                        textChanges.append("  '\(oldVal)' -> '\(newVal)'")
-                    }
+                let oldVal = truncate(change.oldValue ?? change.removedText ?? "", maxLen: 60)
+                let newVal = truncate(change.newValue ?? change.addedText ?? "", maxLen: 60)
+                if !oldVal.isEmpty || !newVal.isEmpty {
+                    textChanges.append("  '\(oldVal)' -> '\(newVal)'")
                 }
             }
             if textChanges.count >= 3 { break }
@@ -1327,6 +1348,7 @@ protocol VisibleElement {
     var y: Double? { get }
     var width: Double? { get }
     var height: Double? { get }
+    var state: [String] { get }
 }
 // swiftlint:enable identifier_name
 extension EnrichedElementData: VisibleElement {}
@@ -1367,7 +1389,7 @@ func buildVisibleElementsSection<T: VisibleElement>(
         } else {
             pos = ""
         }
-        let line = "  [\(el.role)] \"\(truncatedText)\"\(pos)"
+        let line = (["  [\(el.role)] \"\(truncatedText)\"\(pos)"] + el.state).joined(separator: " ")
 
         if isInteractiveRole(el.role) {
             if interactive.count < interactiveCap {
@@ -1406,6 +1428,7 @@ func formatElementLine(_ el: VisibleElement, prefix: String = " ") -> String {
     if el.in_viewport == true {
         parts.append("visible")
     }
+    parts.append(contentsOf: el.state)
     return "\(prefix)\(parts.joined(separator: " "))"
 }
 

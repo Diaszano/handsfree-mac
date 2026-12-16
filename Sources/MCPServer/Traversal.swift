@@ -48,7 +48,8 @@ func stateTokens(role: String, enabled: Bool?, focused: Bool?, selected: Bool?, 
         default: break
         }
     }
-    if let expanded { tokens.append(expanded ? "expanded" : "collapsed") }
+    // No "collapsed": apps answer AXExpanded = false for almost every element, so it would be on every line
+    if expanded == true { tokens.append("expanded") }
     if !checkableRoles.contains(role), let value, value.isFinite {
         tokens.append("value:" + String(format: "%g", value))
     }
