@@ -69,3 +69,4 @@ struct ResponseFilteringTests {
         #expect(onScreenOnly(elements).compactMap(\.text) == ["in", "File"])
     }
 }
+// swiftlint:enable force_try
