@@ -35,4 +35,21 @@ struct ArgumentParsingTests {
             #expect(!"\(error)".contains("optional"))
         }
     }
+
+    @Test func test_parseFlags_acceptsKnownAndMissing() throws {
+        #expect(try parseFlags(from: ["Command", "shift"]) == [.maskCommand, .maskShift])
+        #expect(try parseFlags(from: nil) == [])
+    }
+
+    @Test func test_parseFlags_rejectsUnknownModifier() {
+        // Ignoring it would press the bare key: q instead of Command+q
+        #expect(throws: MCPError.self) { try parseFlags(from: ["Meta"]) }
+        #expect(throws: MCPError.self) { try parseFlags(from: "Command") }
+    }
+
+    @Test func test_formatElementLine_keepsMultilineTextOnOneLine() {
+        let element = EnrichedElementData(
+            role: "AXTextArea", text: "one\ntwo", x: 1, y: 2, width: 3, height: 4, in_viewport: true)
+        #expect(formatElementLine(element) == #" [AXTextArea] "one\ntwo" x:1 y:2 w:3 h:4 visible"#)
+    }
 }

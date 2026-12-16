@@ -289,7 +289,9 @@ final class InputGuard: @unchecked Sendable {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let tap = eventTap {
                 CGEvent.tapEnable(tap: tap, enable: true)
-                fputs("warning: InputGuard: re-enabled CGEventTap after system disabled it\n", stderr)
+                fputs(
+                    "warning: InputGuard: re-enabled CGEventTap after system disabled it (\(type == .tapDisabledByTimeout ? "timeout" : "user input"))\n",
+                    stderr)
             }
         }
     }
@@ -316,7 +318,8 @@ private func inputGuardCallback(
     // Our CGEvent.post() calls use .hidSystemState source which has a non-zero stateID.
     // Hardware events have stateID == 0.
     let sourceStateID = event.getIntegerValueField(.eventSourceStateID)
-    if sourceStateID != 0 {
+    // Events we post with a nil source (auto-scroll before a click) also have stateID 0: match them by PID.
+    if sourceStateID != 0 || event.getIntegerValueField(.eventSourceUnixProcessID) == Int64(getpid()) {
         return Unmanaged.passUnretained(event)
     }
 
