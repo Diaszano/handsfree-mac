@@ -63,4 +63,16 @@ struct ResponseFilteringTests {
         ]
         #expect(onScreenOnly(elements).count == 2)
     }
+
+    @Test func test_sheetBounds_fromTraversal() {
+        let sheet = ElementData(role: "AXSheet (sheet)", text: nil, x: 10, y: 20, width: 300, height: 200)
+        let button = ElementData(role: "AXButton", text: "OK", x: 15, y: 25, width: 50, height: 20)
+        #expect(sheetBounds(in: response([button, sheet])) == CGRect(x: 10, y: 20, width: 300, height: 200))
+        #expect(sheetBounds(in: response([button])) == nil)
+        #expect(sheetBounds(in: nil) == nil)
+    }
+
+    @Test func test_sheetBounds_ignoresSheetWithoutFrame() {
+        #expect(sheetBounds(in: response([ElementData(role: "AXSheet", text: nil, x: 10, y: 20)])) == nil)
+    }
 }

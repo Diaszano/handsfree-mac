@@ -357,46 +357,11 @@ struct ToolResponse: Codable {
 
 // --- Sheet Detection ---
 
-/// Check if the app has an AXSheet child (file dialogs, save sheets, etc.)
-/// and return its bounds for viewport scoping.
-func findSheetBounds(pid: pid_t) -> CGRect? {
-    let appElement = AXUIElementCreateApplication(pid)
-    AXUIElementSetMessagingTimeout(appElement, 5.0)
-
-    // Check all windows for AXSheet children
-    var windowsRef: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(appElement, "AXWindows" as CFString, &windowsRef) == .success,
-        let windows = windowsRef as? [AXUIElement]
-    else { return nil }
-
-    for window in windows {
-        AXUIElementSetMessagingTimeout(window, 5.0)
-        // Look for AXSheet role among children
-        var childCount: CFIndex = 0
-        guard AXUIElementGetAttributeValueCount(window, kAXChildrenAttribute as CFString, &childCount) == .success,
-            childCount > 0
-        else { continue }
-        let fetchCount = min(CFIndex(50), childCount)
-        var childrenRef: CFArray?
-        guard
-            AXUIElementCopyAttributeValues(window, kAXChildrenAttribute as CFString, 0, fetchCount, &childrenRef)
-                == .success,
-            let cfArray = childrenRef
-        else { continue }
-        let children = cfArray as [AnyObject]
-        for child in children {
-            let childElement = child as! AXUIElement
-            AXUIElementSetMessagingTimeout(childElement, 5.0)
-            var roleRef: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(childElement, kAXRoleAttribute as CFString, &roleRef) == .success,
-                let role = roleRef as? String
-            else { continue }
-            if role == "AXSheet" {
-                if let frame = getAXElementFrame(childElement) {
-                    fputs("log: findSheetBounds: found AXSheet at \(frame)\n", stderr)
-                    return frame
-                }
-            }
+/// Frame of the sheet (file dialog, save sheet) open in the app, for viewport scoping.
+func sheetBounds(in response: ResponseData?) -> CGRect? {
+    for element in response?.elements ?? [] where element.role.hasPrefix("AXSheet") {
+        if let x = element.x, let y = element.y, let width = element.width, let height = element.height {
+            return CGRect(x: x, y: y, width: width, height: height)
         }
     }
     return nil
@@ -923,11 +888,9 @@ func buildToolResponse(
 
     // Check for AXSheet (file dialogs, save sheets) — use sheet bounds for viewport
     var sheetDetected = false
-    if let pid = result.traversalPid ?? result.openResult?.pid {
-        if let sheetBounds = findSheetBounds(pid: pid) {
-            windowBounds = sheetBounds
-            sheetDetected = true
-        }
+    if let sheet = sheetBounds(in: result.traversalAfter ?? result.traversalBefore) {
+        windowBounds = sheet
+        sheetDetected = true
     }
 
     var response = ToolResponse()
@@ -2031,18 +1994,8 @@ func setupAndStartServer() async throws -> Server {
             }
             options.pidForTraversal = pidForOptions
 
-            // Potentially allow overriding default options from params
-            options.traverseBefore =
-                try getOptionalBool(from: params.arguments, key: "traverseBefore") ?? options.traverseBefore
-            options.traverseAfter =
-                try getOptionalBool(from: params.arguments, key: "traverseAfter") ?? options.traverseAfter
-            options.showDiff = try getOptionalBool(from: params.arguments, key: "showDiff") ?? options.showDiff
             options.onlyVisibleElements =
                 try getOptionalBool(from: params.arguments, key: "onlyVisibleElements") ?? options.onlyVisibleElements
-            options.showAnimation =
-                try getOptionalBool(from: params.arguments, key: "showAnimation") ?? options.showAnimation
-            options.animationDuration =
-                try getOptionalDouble(from: params.arguments, key: "animationDuration") ?? options.animationDuration
             options.delayAfterAction =
                 try getOptionalDouble(from: params.arguments, key: "delayAfterAction") ?? options.delayAfterAction
 
@@ -2303,11 +2256,10 @@ func setupAndStartServer() async throws -> Server {
             // --- Determine if this tool is disruptive (takes over input/focus) ---
             let isDisruptive = params.name != refreshTool.name
 
-            // --- Save frontmost app for every tool (the SDK's traversal activates the target app) ---
-            savedFrontmostApp = NSWorkspace.shared.frontmostApplication
-
-            // --- Save cursor and engage the input guard before disruptive actions ---
+            // --- Save focus and cursor, and engage the input guard, before disruptive actions ---
+            // A refresh only reads the tree, which activates nothing, so it has nothing to put back.
             if isDisruptive {
+                savedFrontmostApp = NSWorkspace.shared.frontmostApplication
                 let nsPos = NSEvent.mouseLocation
                 if let primaryScreen = NSScreen.screens.first {
                     savedCursorPos = CGPoint(x: nsPos.x, y: primaryScreen.frame.height - nsPos.y)

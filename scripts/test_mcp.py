@@ -399,10 +399,27 @@ def frontmost_app() -> str:
 def test_refresh(client: MCPClient, pid: int) -> bool:
     section("Test: refresh_traversal")
     front_before = frontmost_app()
+    target = subprocess.run(["lsappinfo", "info", "-only", "name", "-pid", str(pid)],
+                            capture_output=True, text=True).stdout.strip()
+    if target == front_before:
+        fail(f"Refresh target is already frontmost ({front_before}): the test cannot see a focus change")
+        return False
+    # Before and after alone would miss "activated, then restored": watch the front app during the call
+    seen, done = set(), threading.Event()
+
+    def watch():
+        while not done.is_set():
+            seen.add(frontmost_app())
+            time.sleep(0.05)
+
+    watcher = threading.Thread(target=watch, daemon=True)
+    watcher.start()
     result = client.call_tool("handsfree_refresh_traversal", {"pid": pid})
-    front_after = frontmost_app()
-    if front_after != front_before:
-        fail(f"Refresh stole focus: {front_before} -> {front_after}")
+    done.set()
+    watcher.join()
+    seen.add(frontmost_app())
+    if seen != {front_before}:
+        fail(f"Refresh touched focus: front app was {sorted(seen)} during the call, expected only {front_before}")
         return False
 
     if result.status != "success":
