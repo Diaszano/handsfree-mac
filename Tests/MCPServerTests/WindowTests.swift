@@ -74,6 +74,12 @@ struct WindowTests {
         #expect(summary(.close) == #"Window "T": closed."#)
         #expect(summary(.raise) == #"Window "T": raised."#)
         #expect(summary(.raise, title: "") == "Window (untitled): raised.")
+        // A frame that could not be read back is not reported as zero
+        let blind = WindowOutcome(title: "T", action: .move, frame: nil, note: nil)
+        #expect(windowSummary(blind) == #"Window "T": moved."#)
+        #expect(
+            windowSummary(WindowOutcome(title: "T", action: .resize, frame: nil, note: nil)) == #"Window "T": resized."#
+        )
     }
 
     // An app can refuse part of a move or a resize (minimum size, screen edge): say what it did

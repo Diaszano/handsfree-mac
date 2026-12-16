@@ -42,6 +42,17 @@ struct ClipboardTests {
             ))
     }
 
+    // "Not read" means the text is never fetched from the pasteboard, not only kept out of the answer
+    @Test func test_readResponse_confidentialTextIsNeverFetched() {
+        var fetched = false
+        func fetch() -> String? {
+            fetched = true
+            return "hunter2"
+        }
+        _ = clipboardReadResponse(text: fetch(), types: [], confidential: true)
+        #expect(!fetched)
+    }
+
     @Test func test_writeThenRead() async {
         let pasteboard = board()
         let written = await runClipboard(arguments: ["action": "write", "text": "abc"], pasteboard: pasteboard)

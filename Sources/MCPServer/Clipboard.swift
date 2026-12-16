@@ -9,14 +9,16 @@ func isConfidential(types: [NSPasteboard.PasteboardType]) -> Bool {
     types.contains(concealedPasteboardType) || types.contains(transientPasteboardType)
 }
 
-func clipboardReadResponse(text: String?, types: [String], confidential: Bool) -> (text: String, isError: Bool) {
+func clipboardReadResponse(text: @autoclosure () -> String?, types: [String], confidential: Bool) -> (
+    text: String, isError: Bool
+) {
     if confidential {
         return (
             "status: error\nerror: The clipboard holds content its source marked as confidential (a password manager does this); it was not read.",
             true
         )
     }
-    guard let text else {
+    guard let text = text() else {
         return ("status: success\ntext: none\ntypes: \(types.isEmpty ? "none" : types.joined(separator: ", "))", false)
     }
     var lines = ["status: success", "characters: \(text.count)"]

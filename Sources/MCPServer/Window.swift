@@ -101,11 +101,10 @@ struct WindowOutcome: Sendable {
 }
 
 func windowSummary(_ outcome: WindowOutcome) -> String {
-    let frame = outcome.frame ?? .zero
     let done: String
     switch outcome.action {
-    case .move: done = "moved to (\(Int(frame.minX)),\(Int(frame.minY)))"
-    case .resize: done = "resized to \(Int(frame.width))×\(Int(frame.height))"
+    case .move: done = "moved" + (outcome.frame.map { " to (\(Int($0.minX)),\(Int($0.minY)))" } ?? "")
+    case .resize: done = "resized" + (outcome.frame.map { " to \(Int($0.width))×\(Int($0.height))" } ?? "")
     case .minimize: done = "minimized"
     case .restore: done = "restored"
     case .close: done = "closed"
@@ -194,10 +193,9 @@ func runWindowRequest(_ request: WindowRequest, options: ActionOptions) async th
         guard let button = windowAttribute(window, kAXCloseButtonAttribute),
             CFGetTypeID(button) == AXUIElementGetTypeID()
         else { throw WindowError.noCloseButton(title: title) }
+        // A button the app already destroyed is a window that would not close, not a stale ref of the caller's
         // swiftlint:disable:next force_cast
-        guard
-            let pressNote = try clickAfterPress(
-                axPress(button as! AXUIElement), ref: request.ref ?? "", pid: request.pid)
+        guard let pressNote = try? clickAfterPress(axPress(button as! AXUIElement), ref: "", pid: request.pid)
         else { throw WindowError.notClosed(title: title) }
         note = pressNote
     case .raise:

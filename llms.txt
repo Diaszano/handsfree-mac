@@ -16,7 +16,7 @@ AI coding assistants (Claude Code, Cursor, VS Code with Copilot) that need to in
 
 ## Available MCP Tools
 
-The server exposes fifteen tools. Every tool returns a compact text summary containing a file path to the full accessibility tree dump (.txt) and a screenshot (.png). Callers should use Grep/Read on those files to find specific elements.
+The server exposes fifteen tools. Every tool except `handsfree_list_apps` and `handsfree_clipboard` (which answer inline) returns a compact text summary containing a file path to the full accessibility tree dump (.txt) and a screenshot (.png). Callers should use Grep/Read on those files to find specific elements.
 
 ### 1. handsfree_open_application_and_traverse
 
