@@ -227,6 +227,54 @@ func runStep(_ action: PrimaryAction, options: ActionOptions, before: Bool, afte
     return outcome
 }
 
+/// How a click on a known element will go, decided (and, for a press, done) before the app is activated.
+struct ClickPlan: Sendable {
+    /// AXPress was performed: there is nothing left to click.
+    var pressed = false
+    /// The tree as it was before the press.
+    var before: ResponseData?
+    var note: String?
+    /// Center of the element now, for a click with the mouse; nil when it has no frame.
+    var point: CGPoint?
+    /// `[AXButton] "Open"`, for the summary.
+    var target = ""
+}
+
+/// Presses the element `id` names through accessibility when `allowPress` holds and it (or a near ancestor)
+/// takes AXPress; otherwise says where to click. Falls back to the mouse only when the app says the press is
+/// unsupported: any other error may come after the press took effect, and clicking again would act twice.
+@MainActor
+func pressOrLocate(pid: pid_t, id: String, allowPress: Bool, before: ResponseData?, onlyVisible: Bool) throws
+    -> ClickPlan
+{
+    // Resolved before any read: a read replaces the set of elements the store holds
+    let element = try resolveRef(pid: pid, ref: id)
+    let attributes = ElementAttributes(element)
+    var plan = ClickPlan()
+    plan.target =
+        (["[\(attributes.role)]"]
+        + (combinedText(attributes.textParts).map { ["\"\(truncate($0, maxLen: 40))\""] } ?? []))
+        .joined(separator: " ")
+    if allowPress, let target = nearestAccepting(element, maxLevels: 2, parent: axParent, accepts: acceptsPress) {
+        let beforeRead = try before ?? traverseApp(pid: pid, onlyVisibleElements: onlyVisible)
+        switch axPress(target) {
+        case .pressed:
+            plan.pressed = true
+            plan.before = beforeRead
+            return plan
+        case .ambiguous(let error):
+            plan.pressed = true
+            plan.before = beforeRead
+            plan.note = "AXPress returned \(error); it may have taken effect. Check the diff before retrying."
+            return plan
+        case .stale: throw RefError.stale(ref: id, pid: pid)
+        case .unsupported: break
+        }
+    }
+    if let frame = currentFrame(element) { plan.point = CGPoint(x: frame.midX, y: frame.midY) }
+    return plan
+}
+
 /// What an accessibility tool does to its target.
 enum AXOperation: Sendable {
     case press
@@ -456,6 +504,14 @@ struct ToolResponse: Codable {
 
     // Sheet/dialog detection
     var sheetDetected: Bool?
+
+    // A click by ref or element text: "ax-press" or "synthetic-click", what was clicked, and a caution if any
+    var method: String?
+    var actionTarget: String?
+    var actionNote: String?
+
+    // Elements whose only change is their position, when there are too many to list (see `maxListedMoves`)
+    var movedCount: Int?
 
     // Window bounds from traversal (used to match correct CGWindow for screenshots)
     var windowBounds: CGRect?
@@ -882,6 +938,9 @@ func movedBeyond(_ tolerance: Double, _ before: ElementData, _ after: ElementDat
     return (bx - ax) * (bx - ax) + (by - ay) * (by - ay) > tolerance * tolerance
 }
 
+/// A diff lists up to this many elements that only moved; past it, it gives their count.
+let maxListedMoves = 10
+
 /// "x:10 y:20 w:30 h:40", the dump's notation; empty without a full frame.
 func frameText(_ element: ElementData) -> String {
     guard let x = element.x, let y = element.y, let w = element.width, let h = element.height else { return "" }
@@ -912,7 +971,9 @@ func diffTraversals(before: ResponseData, after: ResponseData) -> TraversalChang
     func pair(_ b: ElementData, with match: Int) {
         matched.insert(match)
         let a = after.elements[match]
-        if b.text != a.text || b.state != a.state || movedBeyond(tolerance, b, a) {
+        // State counts only for an element that has a place: items of closed menus are enabled and disabled
+        // by the hundred as focus moves
+        if b.text != a.text || (b.state != a.state && a.x != nil) || movedBeyond(tolerance, b, a) {
             changes.modified.append(ElementChange(before: b, after: a))
         }
     }
@@ -1124,6 +1185,14 @@ func buildToolResponse(
                 ))
         }
 
+        // Content inserted above shifts a whole page: hundreds of `frame` lines would bury the real change.
+        // The ids still name those elements; coordinates come from a fresh read.
+        let moves = filteredModified.filter { $0.changes.allSatisfy { $0.attributeName == "frame" } }
+        if moves.count > maxListedMoves {
+            filteredModified.removeAll { $0.changes.allSatisfy { $0.attributeName == "frame" } }
+            response.movedCount = moves.count
+        }
+
         response.diff = EnrichedTraversalDiff(
             added: onlyVisible ? onScreenOnly(filteredAdded) : filteredAdded,
             removed: filteredRemoved,
@@ -1279,7 +1348,10 @@ func buildCompactSummary(
         let isRightClick = params.arguments?["rightClick"]?.boolValue ?? false
         let clickType = isDoubleClick ? "Double-clicked" : isRightClick ? "Right-clicked" : "Clicked"
         let diffSummary = buildDiffSummary(toolResponse.diff)
-        if let elemSearch = params.arguments?["element"]?.stringValue {
+        if let ref = params.arguments?["ref"]?.stringValue, !ref.isEmpty {
+            let target = toolResponse.actionTarget.map { " \($0)" } ?? ""
+            summaryLine = "\(clickType) #\(normalizeRef(ref))\(target). \(diffSummary)"
+        } else if let elemSearch = params.arguments?["element"]?.stringValue {
             let roleFilter = params.arguments?["role"]?.stringValue
             let roleDesc = roleFilter != nil ? " [\(roleFilter!)]" : ""
             summaryLine = "\(clickType) element '\(elemSearch)'\(roleDesc). \(diffSummary)"
@@ -1359,33 +1431,46 @@ func buildCompactSummary(
     }
 
     lines.append("summary: \(summaryLine)")
+    if let method = toolResponse.method {
+        lines.append("method: \(method)")
+        let diff = toolResponse.diff
+        let unchanged = diff.map { $0.added.isEmpty && $0.removed.isEmpty && $0.modified.isEmpty } ?? true
+        if let note = toolResponse.actionNote {
+            lines.append("note: \(note)")
+        } else if method == "ax-press", unchanged {
+            lines.append("note: No change after AXPress. If the click had no effect, repeat with synthetic: true.")
+        }
+    }
 
     // Append notable text changes from diff (up to 3, truncated)
     if let diff = toolResponse.diff {
-        var textChanges: [String] = []
-        var stateChanges: [String] = []
-
-        for mod in diff.modified.prefix(5) {
+        // Ranked: what is on screen first (activating an app alone renames a dozen items of closed menus), and
+        // within that text before state (a focus that moved must not push a changed text out of the three lines)
+        var ranked: [(rank: Int, line: String)] = []
+        for mod in diff.modified {
             // A move ("frame") is in the dump with its new coordinates; the summary lists what changed meaning
             for change in mod.changes where change.attributeName != "frame" {
                 let oldVal = truncate(change.oldValue ?? change.removedText ?? "", maxLen: 60)
                 let newVal = truncate(change.newValue ?? change.addedText ?? "", maxLen: 60)
                 guard !oldVal.isEmpty || !newVal.isEmpty else { continue }
-                if change.attributeName == "state" {
-                    stateChanges.append("  state: '\(oldVal)' -> '\(newVal)'")
-                } else {
-                    textChanges.append("  '\(oldVal)' -> '\(newVal)'")
-                }
+                let isState = change.attributeName == "state"
+                ranked.append(
+                    (
+                        (mod.after.in_viewport == true ? 0 : 2) + (isState ? 1 : 0),
+                        "  \(isState ? "state: " : "")'\(oldVal)' -> '\(newVal)'"
+                    ))
             }
-            if textChanges.count >= 3 { break }
         }
-        // Text first: a focus that moved must not push a changed text out of the three lines
-        textChanges += stateChanges
+        let textChanges = (0...3).flatMap { rank in ranked.filter { $0.rank == rank }.map(\.line) }
 
         if !textChanges.isEmpty {
             lines.append("text_changes:")
             lines.append(contentsOf: textChanges.prefix(3))
         }
+    }
+
+    if let moved = toolResponse.movedCount {
+        lines.append("moved: \(moved) more elements (not listed): their refs still work, coordinates need a new read")
     }
 
     // Inline visible interactive elements (skipped when the whole file is already inline)
@@ -1566,6 +1651,10 @@ func buildFlatTextResponse(_ toolResponse: ToolResponse) -> String {
     if let diff = toolResponse.diff {
         lines.append(
             "# diff: +\(diff.added.count) added, -\(diff.removed.count) removed, ~\(diff.modified.count) modified")
+        if let moved = toolResponse.movedCount {
+            lines.append(
+                "# \(moved) more elements moved (not listed): their refs still work, coordinates need a new read")
+        }
         if toolResponse.sheetDetected == true {
             lines.append("# dialog: AXSheet detected")
         }
@@ -2171,6 +2260,12 @@ func setupAndStartServer() async throws -> Server {
             // Set by the tools that act through the accessibility API alone
             var axRequest: AXRequest?
 
+            // A click on a named element: whether AXPress already did it, and what the summary says about it
+            var axPressed = false
+            var clickMethod: String?
+            var clickTarget: String?
+            var clickNote: String?
+
             // A drag is posted by the server itself (the SDK has none), after the app is activated
             var dragRequest: (from: CGPoint, to: CGPoint, duration: Double)?
 
@@ -2193,8 +2288,16 @@ func setupAndStartServer() async throws -> Server {
                 let elementSearch = params.arguments?["element"]?.stringValue
                 let roleFilter = params.arguments?["role"]?.stringValue
 
-                let rawPoint: CGPoint
-                if let elementSearch = elementSearch {
+                let refArgument = (params.arguments?["ref"]?.stringValue).flatMap {
+                    $0.isEmpty ? nil : normalizeRef($0)
+                }
+                let forceSynthetic = try getOptionalBool(from: params.arguments, key: "synthetic") ?? false
+                // The element to click, when the call names one: by ref, or the one the text search finds
+                var targetId = refArgument
+                var rawPoint: CGPoint?
+                if refArgument != nil {
+                    if requireUnique { throw MCPError.invalidParams("requireUniqueMatch requires element search") }
+                } else if let elementSearch = elementSearch {
                     // --- Search mode: find element by text match ---
                     fputs(
                         "log: click_and_traverse: searching for element '\(elementSearch)' (role: \(roleFilter ?? "any"))\n",
@@ -2226,10 +2329,12 @@ func setupAndStartServer() async throws -> Server {
                     let matchY = match.y!
                     let matchW = match.width!
                     let matchH = match.height!
-                    rawPoint = CGPoint(x: matchX + matchW / 2, y: matchY + matchH / 2)
+                    let center = CGPoint(x: matchX + matchW / 2, y: matchY + matchH / 2)
+                    rawPoint = center
+                    targetId = match.id
                     let matchCount = matches.count
                     fputs(
-                        "log: click_and_traverse: found \(matchCount) match(es) for '\(elementSearch)'. Clicking '\(match.text ?? "")' [\(match.role)] at center (\(rawPoint.x),\(rawPoint.y))\n",
+                        "log: click_and_traverse: found \(matchCount) match(es) for '\(elementSearch)'. Clicking '\(match.text ?? "")' [\(match.role)] at center (\(center.x),\(center.y))\n",
                         stderr)
                 } else {
                     // --- Coordinate mode ---
@@ -2238,16 +2343,52 @@ func setupAndStartServer() async throws -> Server {
                         let y = try getOptionalDouble(from: params.arguments, key: "y")
                     else {
                         throw MCPError.invalidParams(
-                            "Either 'element' or both 'x' and 'y' must be provided for click tool")
+                            "Either 'ref', 'element' or both 'x' and 'y' must be provided for click tool")
                     }
-                    rawPoint = try hitPoint(from: params.arguments)
-                    fputs("log: click_and_traverse: (\(x),\(y)) → click point \(rawPoint)\n", stderr)
+                    let point = try hitPoint(from: params.arguments)
+                    rawPoint = point
+                    fputs("log: click_and_traverse: (\(x),\(y)) → click point \(point)\n", stderr)
                 }
 
-                clickPoint = rawPoint
-                clickDouble = isDoubleClick
-                clickRight = isRightClick
-                primaryAction = .input(action: .click(point: rawPoint))
+                if let targetId {
+                    let allowPress = !isDoubleClick && !isRightClick && !forceSynthetic
+                    let before = searchTraversal
+                    let onlyVisible = options.onlyVisibleElements
+                    let plan: ClickPlan
+                    do {
+                        plan = try await Task { @MainActor in
+                            try pressOrLocate(
+                                pid: reqPid, id: targetId, allowPress: allowPress, before: before,
+                                onlyVisible: onlyVisible)
+                        }.value
+                    } catch let error as RefError {
+                        throw MCPError.invalidParams(error.localizedDescription)
+                    }
+                    clickTarget = plan.target
+                    if plan.pressed {
+                        axPressed = true
+                        clickMethod = "ax-press"
+                        clickNote = plan.note
+                        searchTraversal = plan.before
+                        let settle = clampedSeconds(options.delayAfterAction, default: 0.2, in: 0...10)
+                        try? await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
+                    } else {
+                        clickMethod = "synthetic-click"
+                        rawPoint = plan.point ?? rawPoint
+                    }
+                }
+
+                if axPressed {
+                    primaryAction = .traverseOnly
+                } else {
+                    guard let rawPoint else {
+                        throw MCPError.invalidParams(RefError.noPosition(ref: targetId ?? "").localizedDescription)
+                    }
+                    clickPoint = rawPoint
+                    clickDouble = isDoubleClick
+                    clickRight = isRightClick
+                    primaryAction = .input(action: .click(point: rawPoint))
+                }
                 options.pidForTraversal = reqPid
                 options.traverseBefore = true
                 hasDiff = true
@@ -2410,7 +2551,8 @@ func setupAndStartServer() async throws -> Server {
 
             // --- Determine if this tool is disruptive (takes over input/focus) ---
             // An accessibility-only action posts no input: like a read, it leaves the user's focus alone
-            let isDisruptive = params.name != refreshTool.name && axRequest == nil
+            let isDisruptive =
+                params.name != refreshTool.name && axRequest == nil && !(axPressed && additionalActions.isEmpty)
 
             // --- Save focus and cursor, and engage the input guard, before disruptive actions ---
             // A refresh only reads the tree, which activates nothing, so it has nothing to put back.
@@ -2610,6 +2752,9 @@ func setupAndStartServer() async throws -> Server {
             var toolResponse = buildToolResponse(
                 actionResult, hasDiff: hasDiff, onlyVisible: options.onlyVisibleElements,
                 scrollDiff: params.name == scrollTool.name)
+            toolResponse.method = clickMethod
+            toolResponse.actionTarget = clickTarget
+            toolResponse.actionNote = clickNote
 
             // --- Detect cross-app handoff ---
             // After diff-based actions, check if a different app became frontmost

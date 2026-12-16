@@ -555,6 +555,23 @@ def test_ax_tools(client: MCPClient, pid: int) -> bool:
     check("ref e999999 is not in the last read" in result.raw, "a stale ref is an error naming the ref")
     result = client.call_tool("handsfree_set_value_and_traverse", {"pid": pid, "value": "x"})
     check("Either 'ref' or both 'x' and 'y' must be provided" in result.raw, "no ref and no x/y is an error")
+
+    # click by ref: accessibility when the element takes AXPress, the mouse otherwise
+    def refs():
+        now = _elements(client, pid)
+        return _first(now, "AXTextArea")["ref"], _first([e for e in now if e["in_viewport"]], "AXCheckBox")["ref"]
+
+    area_ref, toggle_ref = refs()
+    for _ in range(2):  # twice: leave the toggle as it was
+        result, seen = watch_front(lambda: client.call_tool(
+            "handsfree_click_and_traverse", {"pid": pid, "ref": toggle_ref}))
+        check("method: ax-press" in result.raw and seen == {front},
+              f"click by ref on a checkbox presses it without taking focus (saw {sorted(seen)})")
+    result = client.call_tool("handsfree_click_and_traverse", {"pid": pid, "ref": area_ref})
+    check("method: synthetic-click" in result.raw, "click by ref on a text area (no AXPress) uses the mouse")
+    area_ref, toggle_ref = refs()
+    result = client.call_tool("handsfree_click_and_traverse", {"pid": pid, "ref": toggle_ref, "doubleClick": True})
+    check("method: synthetic-click" in result.raw, "a double click by ref uses the mouse")
     return passed
 
 
@@ -693,7 +710,8 @@ def test_browser(client: MCPClient) -> bool:
     diff = open(toggled.file).read() if toggled and toggled.file else ""
     checks.append(("ticking a checkbox shows as a state change in the diff",
                    any(l.startswith("~") and "state: 'unchecked' -> 'checked'" in l for l in diff.splitlines())))
-    checks.append(("the summary lists the state change", "'unchecked' -> 'checked'" in (toggled.raw if toggled else "")))
+    checks.append(("the summary lists the state change",
+                   bool(toggled and re.search(r"state: '(\w+ )*unchecked' -> '(\w+ )*checked'", toggled.raw))))
 
     loader = line("CARREGAR")
     result = client.call_tool("handsfree_click_and_traverse", {"pid": pid, **_box(loader), "waitFor": "CARREGADO"})
@@ -739,6 +757,42 @@ def test_browser(client: MCPClient) -> bool:
     far = {"pid": pid, "x": center["x"], "y": center["y"] + 200000}
     result = client.call_tool("handsfree_click_and_traverse", far)
     checks.append(("an unreachable target is an error, not a blind click", "Could not scroll" in result.raw))
+
+    # By ref: pressed through accessibility, with Safari in the background
+    def click(args: dict):
+        return client.call_tool("handsfree_click_and_traverse", {"pid": pid, **args})
+
+    def went(result, old: str, new: str) -> bool:
+        """The summary lists a state change from `old` to `new`, whatever other tokens (focused) ride along."""
+        return bool(re.search(rf"state: '(\w+ )*{old}' -> '(\w+ )*{new}'", result.raw))
+
+    def to_background() -> str:
+        subprocess.run(["osascript", "-e", 'tell application "Finder" to activate'], check=True)
+        time.sleep(0.7)
+        return frontmost_app()
+
+    reload_page = subprocess.run(["osascript", "-e", reload], check=True)
+    time.sleep(2)
+    click({**_box(line("ESTADO", "AXCheckBox"))})  # tick it with the mouse, as at the start of the test
+    front = to_background()
+    box = line("ESTADO", "AXCheckBox")
+    pressed, seen = watch_front(lambda: click({"ref": box["ref"]}))
+    checks.append((f"click by ref presses through accessibility ({pressed.summary!r})",
+                   "method: ax-press" in pressed.raw and went(pressed, "checked", "unchecked")))
+    checks.append((f"click by ref leaves the front app alone (saw {sorted(seen)})", seen == {front}))
+    checks.append(("the summary names the clicked element", f"Clicked #{box['ref']} [AXCheckBox" in pressed.raw))
+    forced = click({"ref": line("ESTADO", "AXCheckBox")["ref"], "synthetic": True})
+    checks.append(("synthetic: true clicks with the mouse",
+                   "method: synthetic-click" in forced.raw and went(forced, "unchecked", "checked")))
+    front = to_background()
+    by_text, seen = watch_front(lambda: click({"element": "ESTADO", "role": "AXCheckBox"}))
+    checks.append((f"click by element text presses through accessibility too ({by_text.summary!r})",
+                   "method: ax-press" in by_text.raw and went(by_text, "checked", "unchecked")
+                   and seen == {front}))
+    click({"ref": line("ESTADO", "AXCheckBox")["ref"]})  # leave it ticked, as the checks above found it
+    stale = click({"ref": "e999999"})
+    checks.append(("a stale ref is an error, nothing is clicked", "ref e999999 is not in the last read" in stale.raw))
+
 
     result = client.call_tool("handsfree_scroll_and_traverse", {"pid": pid, "x": center["x"], "y": -5000, "deltaY": 3})
     checks.append(("scrolling outside every window is an error", "outside every window" in result.raw))

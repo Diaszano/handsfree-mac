@@ -79,15 +79,21 @@ let listAppsTool = Tool(
 let clickTool = Tool(
     name: "handsfree_click_and_traverse",
     description:
-        "Clicks (by x/y or by `element` text), then optionally types `text` and presses `pressKey`, all in one call. Prefer one chained call over separate click, type and press calls.",
+        "Clicks (by `ref`, by `element` text or by x/y), then optionally types `text` and presses `pressKey`, all in one call. With `ref` or `element` the click goes through the accessibility API when the element takes AXPress, without taking the user's focus; the summary's `method:` line says which way it went. Prefer one chained call over separate click, type and press calls.",
     inputSchema: withCommonProperties(
         schema(
             ["pid": pidProperty]
                 .merging(
                     pointProperties(
-                        "the click lands on", xyNote: "Top-left from the dump. Required unless `element` is given.")
+                        "the click lands on",
+                        xyNote: "Top-left from the dump. Required unless `ref` or `element` is given.")
                 ) { a, _ in a }
                 .merging([
+                    "ref": refProperty,
+                    "synthetic": property(
+                        "boolean",
+                        "Optional. With `ref` or `element`, always click with the mouse. Use when `method: ax-press` changed nothing."
+                    ),
                     "element": property(
                         "string",
                         "Optional. Case-insensitive partial text of the element to click (e.g. \"Submit\"). Searches the on-screen accessibility tree; the first match is clicked. Alternative to x/y."

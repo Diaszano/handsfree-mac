@@ -110,6 +110,72 @@ struct SummaryTests {
             summary("handsfree_press_ax_and_traverse", ["x": 1, "y": 2]).contains("AX pressed element at (1,2)."))
     }
 
+    private func clickSummary(_ response: ToolResponse, _ arguments: [String: Value]) -> String {
+        let params = CallTool.Parameters(name: "handsfree_click_and_traverse", arguments: arguments)
+        return buildCompactSummary(
+            toolName: params.name, params: params, toolResponse: response, filepath: "/t/a.txt", fileSize: 1)
+    }
+
+    @Test func test_summary_axPressWithoutChangeSuggestsSynthetic() {
+        var response = ToolResponse()
+        response.method = "ax-press"
+        response.actionTarget = #"[AXButton] "Abrir""#
+        let summary = clickSummary(response, ["ref": "e42"])
+        #expect(summary.contains(#"summary: Clicked #e42 [AXButton] "Abrir"."#))
+        #expect(summary.contains("method: ax-press"))
+        #expect(summary.contains("No change after AXPress. If the click had no effect, repeat with synthetic: true."))
+    }
+
+    @Test func test_summary_axPressWithChangeHasNoHint() {
+        var response = stateChangeResponse()
+        response.method = "ax-press"
+        let summary = clickSummary(response, ["ref": "e42"])
+        #expect(summary.contains("method: ax-press") && !summary.contains("No change after AXPress"))
+    }
+
+    @Test func test_summary_ambiguousPressShowsTheNoteInsteadOfTheHint() {
+        var response = ToolResponse()
+        response.method = "ax-press"
+        response.actionNote =
+            "AXPress returned AXError -25204; it may have taken effect. Check the diff before retrying."
+        let summary = clickSummary(response, ["ref": "e42"])
+        #expect(summary.contains("AXPress returned AXError -25204; it may have taken effect."))
+        #expect(!summary.contains("No change after AXPress"))
+    }
+
+    @Test func test_summary_onScreenChangesComeBeforeOffScreenOnes() {
+        // Activating an app renames a dozen items of closed menus; the checkbox that was ticked must still show
+        let item = DiffElementData(role: "AXMenuItem", text: "Undo")
+        let noise = (1...6).map { n in
+            DiffModifiedElement(
+                before: item, after: item,
+                changes: [
+                    DiffAttributeChange(
+                        attributeName: "text", addedText: nil, removedText: nil, oldValue: "Undo \(n)",
+                        newValue: "Redo \(n)")
+                ])
+        }
+        let box = DiffElementData(role: "AXCheckBox", text: "Wi-Fi", in_viewport: true)
+        let ticked = DiffModifiedElement(
+            before: box, after: box,
+            changes: [
+                DiffAttributeChange(
+                    attributeName: "state", addedText: nil, removedText: nil, oldValue: "unchecked",
+                    newValue: "checked")
+            ])
+        var response = ToolResponse()
+        response.diff = EnrichedTraversalDiff(added: [], removed: [], modified: noise + [ticked])
+        response.movedCount = 40
+        let summary = clickSummary(response, ["x": 1, "y": 2])
+        #expect(summary.contains("state: 'unchecked' -> 'checked'"))
+        #expect(summary.contains("moved: 40 more elements (not listed)"))
+    }
+
+    @Test func test_summary_coordinateClickHasNoMethod() {
+        let summary = clickSummary(ToolResponse(), ["x": 1, "y": 2])
+        #expect(summary.contains("Clicked at (1,2).") && !summary.contains("method:"))
+    }
+
     @Test func test_formatElementLine_idIsLast() {
         let e = EnrichedElementData(
             role: "AXCheckBox", text: "Wi-Fi", x: 1, y: 2, width: 3, height: 4, in_viewport: true, state: ["checked"],
