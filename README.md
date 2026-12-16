@@ -118,7 +118,7 @@ Every tool returns a compact summary with the path to a text dump of the accessi
 
 | Tool | What it does |
 |---|---|
-| `handsfree_open_application_and_traverse` | Opens or activates an app (`identifier`: name, bundle ID or path) and traverses its accessibility tree. |
+| `handsfree_open_application_and_traverse` | Opens or activates an app (`identifier`: name as displayed, bundle ID or path) and traverses its accessibility tree. |
 | `handsfree_click_and_traverse` | Clicks at `x`/`y` (+ optional `width`/`height` to click the center) or finds an element by `element` text (optional `role`). Can also `doubleClick`, `rightClick`, type `text` and press `pressKey` (+ `pressKeyModifiers`) in the same call. |
 | `handsfree_type_and_traverse` | Types `text` into the focused field, optionally followed by `pressKey`. |
 | `handsfree_press_key_and_traverse` | Presses `keyName` with optional `modifierFlags` (`Shift`, `Control`, `Option`, `Command`, `Function`, ...). |
@@ -137,7 +137,7 @@ If the action completed but saving the tree fails, the response has `isError: tr
 **Common optional parameters** (accepted by every tool):
 
 - `includeScreenshot` (boolean): save a PNG of the target window. By default it is only saved by `handsfree_open_application_and_traverse` and when the call fails; pass `true` to always save one, `false` to never.
-- `onlyVisibleElements` (boolean): limit the traversal to visible elements.
+- `onlyVisibleElements` (boolean): keep only elements inside the app's windows, plus menus (smaller dump, same speed).
 - `delayAfterAction` (number): delay in seconds after the action.
 
 Responses are saved under `$TMPDIR/handsfree-mac/` (mode `0700`, files older than one day are pruned at startup). Each line is one element: `[AXButton (button)] "Open" x:680 y:520 w:80 h:30 visible`.

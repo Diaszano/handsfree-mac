@@ -22,7 +22,7 @@ The server exposes nine tools. Every tool returns a compact text summary contain
 
 Opens or activates an application, then traverses its accessibility tree.
 
-- `identifier` (string, required): App name, bundle ID, or file path (e.g. "Safari", "com.apple.Safari", "/Applications/Safari.app")
+- `identifier` (string, required): App name, bundle ID, or file path (e.g. "Safari", "com.apple.Safari", "/Applications/Safari.app"). A name also matches a running app by its displayed (localized) name and apps in `~/Applications`
 
 ### 2. handsfree_click_and_traverse
 
@@ -54,7 +54,7 @@ Presses a keyboard key with optional modifiers.
 
 - `pid` (number, required): Process ID of the target application
 - `keyName` (string, required): Key name (e.g. "Return", "Escape", "Tab", "up", "down", "Delete", "a", "B"). Case-insensitive for special keys
-- `modifierFlags` (array of strings, optional): Modifier keys to hold. Valid values: CapsLock, Shift, Control, Option, Command, Function, NumericPad, Help
+- `modifierFlags` (array of strings, optional): Modifier keys to hold. Valid values: CapsLock, Shift, Control, Option, Command, Function, NumericPad, Help. An unknown modifier is an error; the key is not pressed. One-character key names are resolved on the current keyboard layout
 
 ### 5. handsfree_scroll_and_traverse
 
@@ -62,7 +62,7 @@ Scrolls at a given position within the target application.
 
 - `pid` (number, required): Process ID of the target application
 - `x`, `y` (number, required): Coordinates for the scroll location
-- `deltaY` (integer, required): Vertical scroll in lines. Negative = scroll up, positive = scroll down
+- `deltaY` (integer, required): Vertical scroll in lines. Negative = scroll up, positive = scroll down. A point outside every window of the app is an error
 - `deltaX` (integer, optional): Horizontal scroll in lines. Negative = left, positive = right
 
 ### 6. handsfree_set_value_and_traverse
@@ -101,7 +101,7 @@ Reads the current accessibility tree without performing any action. Useful for c
 
 These can be passed to any tool to override default behavior. The server computes the before/after diff itself.
 
-- `onlyVisibleElements` (boolean): Limit traversal to visible elements
+- `onlyVisibleElements` (boolean): Keep only elements inside the app's windows, plus menus. Smaller dump, same speed
 - `delayAfterAction` (number): Delay in seconds after performing the action
 
 Environment: `HANDSFREE_OUTPUT_DIR` sets where dumps and screenshots are written (default `$TMPDIR/handsfree-mac`).
