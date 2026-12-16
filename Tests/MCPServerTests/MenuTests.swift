@@ -1,4 +1,5 @@
 import MCP
+import MacosUseSDK
 import Testing
 
 @testable import handsfree_mac
@@ -59,6 +60,13 @@ struct MenuTests {
         #expect(!shouldActivateForMenu(appIsActive: true, error: .disabled(path: ["A", "B"])))
         #expect(!shouldActivateForMenu(appIsActive: false, error: nil))
         #expect(!shouldActivateForMenu(appIsActive: false, error: .missing(wanted: "X", walked: [], available: [])))
+    }
+
+    // Esc during the wait for the app to come forward: nothing may be pressed after it
+    @MainActor @Test func test_runMenuRequest_stopsWhenCancelled() async {
+        await #expect(throws: InputGuardCancelled.self) {
+            _ = try await runMenuRequest(pid: 1, path: ["A"], options: ActionOptions(), isCancelled: { true })
+        }
     }
 
     @Test func test_errorTexts() {

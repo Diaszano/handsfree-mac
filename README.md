@@ -39,7 +39,7 @@ The host application (Claude Desktop, Terminal, iTerm, VS Code, etc.) needs perm
 
 Screenshots also need **Screen Recording** for the same app. Without it the summary says `screenshot: unavailable — …` instead of pointing to an empty image; the server never opens the permission dialog itself.
 
-Electron and Chromium apps (Slack, VS Code, Bruno) keep their accessibility tree nearly empty until asked: the server asks on the first read of each app, which can take up to 3 seconds longer, once.
+Electron apps (Slack, VS Code, Bruno) keep their accessibility tree nearly empty until asked: the server asks on the first read of each app, which can take up to 3 seconds longer, once.
 
 ## Client configuration
 

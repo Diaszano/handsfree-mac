@@ -205,7 +205,7 @@ let setSelectedTool = Tool(
 let menuTool = Tool(
     name: "handsfree_menu_and_traverse",
     description:
-        "Presses a menu bar item by its path of titles, e.g. [\"File\", \"Export As\", \"PDF…\"], through accessibility: the app is not activated and the menu never opens on screen. A path that stops at a menu or submenu (or an empty path, for the menu bar) lists its items instead, with shortcut, ▸ submenu, ✓ checked and disabled. Titles must match (case and a trailing … are ignored); a wrong title is an error that lists the available ones.",
+        "Presses a menu bar item by its path of titles, e.g. [\"File\", \"Export As\", \"PDF…\"], through accessibility: the menu never opens on screen, and the app is activated only when the item is disabled while the app sits in the background (the summary's note says so). A path that stops at a menu or submenu (or an empty path, for the menu bar) lists its items instead, with shortcut, ▸ submenu, ✓ checked and disabled. Titles must match (case and a trailing … are ignored); a wrong title is an error that lists the available ones.",
     inputSchema: withCommonProperties(
         schema(
             [

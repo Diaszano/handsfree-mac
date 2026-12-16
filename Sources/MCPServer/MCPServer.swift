@@ -2722,7 +2722,8 @@ func setupAndStartServer() async throws -> Server {
                 do {
                     let result: MenuResult
                     (actionResult, result) = try await runMenuRequest(
-                        pid: menuPid, path: menuPath, options: options, justActivated: menuActivates)
+                        pid: menuPid, path: menuPath, options: options, justActivated: menuActivates,
+                        isCancelled: { guardEngaged && InputGuard.shared.wasCancelled })
                     menuResult = result
                 } catch let error as MenuError {
                     throw MCPError.invalidParams(error.localizedDescription)

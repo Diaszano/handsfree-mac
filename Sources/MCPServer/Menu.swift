@@ -113,6 +113,16 @@ private func menuChildren(_ element: AXUIElement) -> [AXUIElement] {
     menuAttribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
 }
 
+/// The children to walk through. An app that stops answering mid-walk is an error at the first timeout, not
+/// an empty menu read one slow attribute at a time.
+private func menuLevel(_ element: AXUIElement, pid: pid_t) throws -> [AXUIElement] {
+    var value: CFTypeRef?
+    if AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value) == .cannotComplete {
+        throw TraversalError.appNotResponding(pid: pid)
+    }
+    return value as? [AXUIElement] ?? []
+}
+
 private func menuTitle(_ element: AXUIElement) -> String {
     menuAttribute(element, kAXTitleAttribute) as? String ?? ""
 }
@@ -148,7 +158,7 @@ private func resolveMenu(pid: pid_t, path: [String]) throws -> MenuTarget {
         throw MenuError.noMenuBar(pid: pid)
     }
     // Without the first item, the Apple menu: it is the system's (Shut Down, Restart, Log Out), not the app's
-    var items = Array(menuChildren(barRef as! AXUIElement).dropFirst())  // swiftlint:disable:this force_cast
+    var items = Array(try menuLevel(barRef as! AXUIElement, pid: pid).dropFirst())  // swiftlint:disable:this force_cast
     var walked: [String] = []
     for (index, wanted) in path.enumerated() {
         let titles = items.map(menuTitle)
@@ -169,7 +179,7 @@ private func resolveMenu(pid: pid_t, path: [String]) throws -> MenuTarget {
             if isLast { return .item(item) }
             throw MenuError.noSubmenu(path: walked, next: path[index + 1])
         }
-        items = menuChildren(menu)
+        items = try menuLevel(menu, pid: pid)
         if items.isEmpty, !isLast { throw MenuError.emptySubmenu(path: walked) }
     }
     return .list(items.map(menuEntry))
@@ -198,13 +208,15 @@ func menuNeedsActivation(pid: pid_t, path: [String]) -> Bool {
 /// caller) only when `menuNeedsActivation` says the item needs it.
 @MainActor
 func runMenuRequest(
-    pid: pid_t, path: [String], options: ActionOptions, justActivated: Bool = false
+    pid: pid_t, path: [String], options: ActionOptions, justActivated: Bool = false,
+    isCancelled: () -> Bool = { false }
 ) async throws -> (ActionOutcome, MenuResult) {
     var outcome = ActionOutcome(traversalPid: pid)
     // The app re-enables its commands a moment after coming to the front
     let deadline = Date().addingTimeInterval(justActivated ? 2 : 0)
     var target: MenuTarget?
     while target == nil {
+        if isCancelled() { throw InputGuardCancelled() }
         do {
             target = try resolveMenu(pid: pid, path: path)
         } catch MenuError.disabled where Date() < deadline {
@@ -224,6 +236,8 @@ func runMenuRequest(
         }
     }
     (outcome.traversalBefore, outcome.traversalBeforeError) = read()
+    // The user's Esc may have come during the wait or the read: after it, nothing is pressed
+    if isCancelled() { throw InputGuardCancelled() }
     // As a click does: an ambiguous answer counts as pressed, with a caution, because the diff tells
     guard let note = try? clickAfterPress(axPress(item), ref: "", pid: pid) else {
         throw MenuError.notAccepted(path: path)
