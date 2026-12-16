@@ -1,3 +1,4 @@
+import MCP
 import Testing
 
 @testable import handsfree_mac
@@ -42,6 +43,22 @@ struct MenuTests {
             MenuEntry(title: "Fala", hasSubmenu: true), MenuEntry(title: "Ajustar", checked: true),
         ]
         #expect(menuListing(entries) == "Buscar… ⌘F\nUsar Seleção ⌘E disabled\nFala ▸\nAjustar ✓")
+    }
+
+    @Test func test_parseMenuPath() throws {
+        #expect(try parseMenuPath(.array([])) == [])
+        #expect(try parseMenuPath(.array([.string("A"), .string("B")])) == ["A", "B"])
+        for bad: Value? in [nil, .string("A"), .array([.int(1)])] {
+            #expect(throws: MCPError.self) { try parseMenuPath(bad) }
+        }
+    }
+
+    // An inactive app has no key window, so AppKit disables its document commands and a press does nothing
+    @Test func test_shouldActivateForMenu() {
+        #expect(shouldActivateForMenu(appIsActive: false, error: .disabled(path: ["A", "B"])))
+        #expect(!shouldActivateForMenu(appIsActive: true, error: .disabled(path: ["A", "B"])))
+        #expect(!shouldActivateForMenu(appIsActive: false, error: nil))
+        #expect(!shouldActivateForMenu(appIsActive: false, error: .missing(wanted: "X", walked: [], available: [])))
     }
 
     @Test func test_errorTexts() {

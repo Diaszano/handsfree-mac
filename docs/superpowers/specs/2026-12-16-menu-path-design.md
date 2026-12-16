@@ -111,6 +111,20 @@ nos erros anteriores à ação, `Error processing parameters for tool …`, pode
 - `The application with PID N has no menu bar.`
 - `'path' must be an array of strings.`
 
+#### Achados da implementação (mudam o desenho acima)
+
+- **Um app em segundo plano desabilita os comandos de documento.** Sem janela-chave, o AppKit desabilita
+  27 dos 46 itens do TextEdit; `AXPress` neles devolve sucesso e não faz nada. Por isso, como no `click`
+  da etapa 2: a ferramenta tenta sem ativar e, só quando o caminho falha por item desabilitado com o app
+  fora da frente, ativa o app (com o bloqueio de mouse e teclado, como as outras chamadas que ativam),
+  espera até 2 s os comandos voltarem, pressiona e devolve a frente ao app do usuário. O resumo traz a
+  nota `The item is disabled while the app is in the background, so the app was activated for this call.`
+- **O menu de um app em segundo plano pode estar defasado:** `disabled` e títulos que mudam (Mostrar/
+  Ocultar) só são atualizados quando o app vem para a frente. Uma lista feita em segundo plano com itens
+  desabilitados leva uma nota dizendo isso.
+- **O menu Apple fica fora do alcance** (não é listado nem casado): ele é do sistema e traz Desligar,
+  Reiniciar e Finalizar Sessão, pressionáveis em segundo plano.
+
 ### 2. Apps Electron
 
 - Na primeira leitura de cada pid enquanto o servidor roda, lê `AXManualAccessibility` do elemento do
