@@ -1437,7 +1437,7 @@ func buildCompactSummary(
         let unchanged = diff.map { $0.added.isEmpty && $0.removed.isEmpty && $0.modified.isEmpty } ?? true
         if let note = toolResponse.actionNote {
             lines.append("note: \(note)")
-        } else if method == "ax-press", unchanged {
+        } else if method == "ax-press", unchanged, toolResponse.movedCount == nil {
             lines.append("note: No change after AXPress. If the click had no effect, repeat with synthetic: true.")
         }
     }
@@ -2352,6 +2352,23 @@ func setupAndStartServer() async throws -> Server {
                     fputs("log: click_and_traverse: (\(x),\(y)) → click point \(point)\n", stderr)
                 }
 
+                // Optional chained actions: type text and/or press a key after the click. Parsed before anything
+                // is pressed: an argument error after the press would invite a retry that presses twice
+                if let textToType = params.arguments?["text"]?.stringValue, !textToType.isEmpty {
+                    let paste = try getOptionalBool(from: params.arguments, key: "paste")
+                    let input = await textInputAction(textToType, requested: paste)
+                    additionalActions.append(input.action)
+                    if let restore = input.restore {
+                        pasteRestore = restore
+                        pressedWithModifiers = true
+                    }
+                }
+                if let keyName = params.arguments?["pressKey"]?.stringValue, !keyName.isEmpty {
+                    let keyFlags = try parseFlags(from: params.arguments?["pressKeyModifiers"])
+                    pressedWithModifiers = pressedWithModifiers || !keyFlags.isEmpty
+                    additionalActions.append(.press(keyName: await resolveKeyName(keyName), flags: keyFlags))
+                }
+
                 if let targetId {
                     let allowPress = !isDoubleClick && !isRightClick && !forceSynthetic
                     let before = searchTraversal
@@ -2394,22 +2411,6 @@ func setupAndStartServer() async throws -> Server {
                 options.pidForTraversal = reqPid
                 options.traverseBefore = true
                 hasDiff = true
-
-                // Optional chained actions: type text and/or press a key after the click
-                if let textToType = params.arguments?["text"]?.stringValue, !textToType.isEmpty {
-                    let paste = try getOptionalBool(from: params.arguments, key: "paste")
-                    let input = await textInputAction(textToType, requested: paste)
-                    additionalActions.append(input.action)
-                    if let restore = input.restore {
-                        pasteRestore = restore
-                        pressedWithModifiers = true
-                    }
-                }
-                if let keyName = params.arguments?["pressKey"]?.stringValue, !keyName.isEmpty {
-                    let keyFlags = try parseFlags(from: params.arguments?["pressKeyModifiers"])
-                    pressedWithModifiers = pressedWithModifiers || !keyFlags.isEmpty
-                    additionalActions.append(.press(keyName: await resolveKeyName(keyName), flags: keyFlags))
-                }
 
             case typeTool.name:
                 guard let reqPid = pidForOptions else {

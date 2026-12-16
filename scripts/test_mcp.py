@@ -569,7 +569,16 @@ def test_ax_tools(client: MCPClient, pid: int) -> bool:
               f"click by ref on a checkbox presses it without taking focus (saw {sorted(seen)})")
     result = client.call_tool("handsfree_click_and_traverse", {"pid": pid, "ref": area_ref})
     check("method: synthetic-click" in result.raw, "click by ref on a text area (no AXPress) uses the mouse")
+    # A bad argument must fail the call before anything is pressed: the retry would press twice
+    def toggle_state() -> str:
+        now = client.call_tool("handsfree_refresh_traversal", {"pid": pid})
+        return next((l for l in open(now.file).read().splitlines() if l.rstrip().endswith("#" + toggle_ref)), "")
+
     area_ref, toggle_ref = refs()
+    state = toggle_state()
+    result = client.call_tool("handsfree_click_and_traverse", {
+        "pid": pid, "ref": toggle_ref, "pressKey": "a", "pressKeyModifiers": ["Bogus"]})
+    check("Bogus" in result.raw and toggle_state() == state, "a bad modifier fails the click before it presses")
     result = client.call_tool("handsfree_click_and_traverse", {"pid": pid, "ref": toggle_ref, "doubleClick": True})
     check("method: synthetic-click" in result.raw, "a double click by ref uses the mouse")
     return passed
@@ -792,6 +801,14 @@ def test_browser(client: MCPClient) -> bool:
                    "method: ax-press" in by_text.raw and went(by_text, "checked", "unchecked")
                    and seen == {front}))
     click({"ref": line("ESTADO", "AXCheckBox")["ref"]})  # leave it ticked, as the checks above found it
+    # Click a field by ref and type in the same call: the text must land in the field, in Safari
+    front = to_background()
+    field = line("CAMPO", "AXTextField")  # by label: the first text field of Safari is its address bar
+    typed = click({"ref": field["ref"], "text": "abc123"}) if field else None
+    value = (line("CAMPO", "AXTextField") or {}).get("text", "")
+    checks.append((f"click by ref then text types into the page's field ({typed.raw.split('summary:')[-1][:90] if typed else 'no field'!r}, field now {value!r})",
+                   "abc123" in value))
+    checks.append((f"the user's app is in front again afterwards (now {frontmost_app()})", frontmost_app() == front))
     stale = click({"ref": "e999999"})
     checks.append(("a stale ref is an error, nothing is clicked", "ref e999999 is not in the last read" in stale.raw))
 

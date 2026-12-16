@@ -29,7 +29,18 @@ func normalizeRef(_ raw: String) -> String {
 func resolveRef(pid: pid_t, ref: String) throws -> AXUIElement {
     let id = normalizeRef(ref)
     guard let element = ElementStore.shared.element(pid: pid, id: id) else { throw RefError.stale(ref: id, pid: pid) }
+    // Still in the store but destroyed by the app (it rebuilt its elements since the read): every query on it
+    // would fail and read as "does not accept", when what the caller needs is a new read
+    var role: CFTypeRef?
+    if isGone(AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role)) {
+        throw RefError.stale(ref: id, pid: pid)
+    }
     return element
+}
+
+/// The app's answer for an element it no longer has.
+func isGone(_ error: AXError) -> Bool {
+    error == .invalidUIElement
 }
 
 /// `start`, or its nearest ancestor up to `maxLevels` above, for which `accepts` holds: a ref to the label

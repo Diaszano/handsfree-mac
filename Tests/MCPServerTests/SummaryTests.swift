@@ -126,6 +126,15 @@ struct SummaryTests {
         #expect(summary.contains("No change after AXPress. If the click had no effect, repeat with synthetic: true."))
     }
 
+    @Test func test_summary_axPressThatMovedThePageHasNoHint() {
+        // The page changed (elements shifted), it is only not listed: "repeat" would click twice
+        var response = ToolResponse()
+        response.diff = EnrichedTraversalDiff(added: [], removed: [], modified: [])
+        response.method = "ax-press"
+        response.movedCount = 40
+        #expect(!clickSummary(response, ["ref": "e42"]).contains("No change after AXPress"))
+    }
+
     @Test func test_summary_axPressWithChangeHasNoHint() {
         var response = stateChangeResponse()
         response.method = "ax-press"

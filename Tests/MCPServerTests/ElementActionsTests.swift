@@ -28,6 +28,11 @@ struct ElementActionsTests {
         #expect(throws: RefError.self) { try resolveRef(pid: 2_000_000_003, ref: id) }
     }
 
+    @Test func test_isGone() {
+        #expect(isGone(.invalidUIElement))
+        for error: AXError in [.success, .attributeUnsupported, .cannotComplete, .noValue] { #expect(!isGone(error)) }
+    }
+
     @Test func test_noPositionMessage() {
         #expect(
             RefError.noPosition(ref: "e42").localizedDescription
