@@ -62,13 +62,21 @@ Comportamento:
   um `AXMenu` filho, cujos filhos são os itens.
 - **Casamento de nomes:** primeiro título idêntico; se não houver, compara sem diferenciar maiúsculas,
   sem espaços nas pontas e tratando `…` e `...` finais como iguais ou ausentes. Mais de um candidato
-  nesse segundo passo é erro de ambiguidade. Nunca casa por trecho.
+  em qualquer dos dois passos (dois itens com o mesmo título, como em "Abrir Recente") é erro de
+  ambiguidade, sem pressionar; o item segue alcançável por `press_ax` com a `ref` dele. Nunca casa por
+  trecho.
 - **Caminho termina num item sem submenu:** se `AXEnabled` é falso, erro, sem pressionar. Senão,
-  `AXPress` pelo mesmo caminho da etapa 2 (`axPress`/`classifyPress`): sucesso → leitura depois e diff;
-  resposta ambígua (`cannotComplete` e afins) → sucesso com a nota "pode ter acontecido, confira o diff";
-  não suportado → erro.
+  `AXPress` com `axPress`/`classifyPress` da etapa 2, tratado como o `click` trata (`clickAfterPress`),
+  não como o `press_ax`: sucesso → leitura depois e diff; resposta ambígua (`cannotComplete` e afins) →
+  sucesso com a nota já existente (`AXPress returned … it may have taken effect. Check the diff before
+  retrying.`), porque o diff mostra se aconteceu; não suportado ou elemento destruído → erro
+  `Menu item 'A > B' did not accept AXPress.`
 - **Caminho termina num item com submenu, ou é vazio:** não pressiona nada; devolve a lista dos itens
-  daquele nível (vazio = os menus da barra). É a forma de descobrir o que existe.
+  daquele nível (vazio = os menus da barra). É a forma de descobrir o que existe. Nesse modo não há
+  leitura da árvore nem diff, e `waitFor` é ignorado; a lista é o conteúdo do arquivo de resposta (o
+  resumo a traz embutida quando é curta, pela regra de sempre: até 20 linhas e 2000 bytes).
+- O servidor precisa de uma marca própria de "chamada só de acessibilidade" para o menu: hoje ela vem de
+  `axRequest != nil` em `takesOverInput`, e o menu não é um `AXRequest`.
 - Como as outras chamadas só de acessibilidade da etapa 2: não ativa o app, não liga o bloqueio de mouse
   e teclado, não checa cancelamento, não detecta troca de app.
 
@@ -83,14 +91,16 @@ Ajustar à Janela ✓
 ```
 
 `▸` = tem submenu; `✓` = marcado (`AXMenuItemMarkChar` não vazio); `disabled` quando `AXEnabled` é
-falso; o atalho vem de `AXMenuItemCmdChar` + `AXMenuItemCmdModifiers`, omitido quando não há.
+falso; o atalho vem de `AXMenuItemCmdChar` + `AXMenuItemCmdModifiers`, omitido quando não há ou quando
+usa tecla sem caractere (setas, F-keys). Ordem dos sinais: título, atalho, `▸`, `✓`, `disabled`.
 
 Resumo:
 
 - Pressionou: `Menu: Arquivo > Exportar como > PDF…. 3 added, 1 modified.` e as linhas normais de diff.
 - Listou: `Menu: Editar > Buscar (7 items)` seguido da lista; sem diff.
 
-Erros (texto exato, em inglês como os demais):
+Erros (a mensagem contém exatamente este texto, em inglês como os demais; o prefixo que o servidor já põe
+nos erros anteriores à ação, `Error processing parameters for tool …`, pode ficar):
 
 - `No menu item 'X' in <caminho até ali ou "the menu bar">. Available: A, B, C` (até 40 títulos, depois
   `… and N more`).
@@ -103,26 +113,36 @@ Erros (texto exato, em inglês como os demais):
 
 ### 2. Apps Electron
 
-- Na primeira leitura de cada pid enquanto o servidor roda, grava `AXManualAccessibility = true` no
-  elemento do app. Se o app recusa, segue como hoje, sem espera.
-- Se o app aceita e esta foi a primeira vez, a leitura é repetida a cada 0,25 s enquanto o número de
-  elementos crescer, por no máximo 3 s; fica a última. Custo: a primeira leitura de um app Electron pode
-  levar até 3 s a mais, uma vez.
+- Na primeira leitura de cada pid enquanto o servidor roda, lê `AXManualAccessibility` do elemento do
+  app. Se o app não tem o atributo (todo app que não é Chromium/Electron: o Finder devolve "não
+  suportado"), nada mais acontece e não há espera. Se já está `true`, idem.
+- Se existe e não está ligado, grava `true` e espera a árvore: relê a cada 0,25 s até a contagem de
+  elementos crescer e depois repetir o mesmo valor em duas leituras seguidas, com prazo total de 3 s de
+  relógio (o tempo das próprias leituras conta). Fica a última leitura. No Bruno a árvore apareceu
+  entre 0,7 s e 1,0 s; "parar quando não cresce" sozinho pararia antes disso.
+- Custo, uma vez por app Electron: até 3 s a mais na primeira leitura, qualquer que seja a chamada que a
+  faça. Se for uma chamada que bloqueia mouse e teclado, o bloqueio dura esses segundos a mais (o limite
+  de segurança do bloqueio é 30 s).
 - O conjunto de pids já tratados fica em memória, com o mesmo limite de 8 apps do `ElementStore`; regravar
   o atributo num pid esquecido é inofensivo.
-- Vale para qualquer app que aceite o atributo (Chrome e Edge provavelmente; não verificado).
+- Vale para qualquer app que tenha o atributo (Chrome e Edge provavelmente; não verificado).
 
 ### 3. Permissões
 
 - **Acessibilidade:** a mensagem passa a nomear o app que precisa da permissão:
   `Accessibility access is denied for "<App>". Grant it in System Settings > Privacy & Security >
-  Accessibility, then restart <App>.` O app é o primeiro ancestral do processo do servidor que é um app
+  Accessibility, then restart <App>.` (`TraversalError.accessibilityDenied` passa a levar o nome.) O app é o primeiro ancestral do processo do servidor que é um app
   comum (`NSRunningApplication` com política `regular`); sem nenhum, o nome do processo pai direto.
 - **Gravação de Tela:** antes de capturar, `CGPreflightScreenCaptureAccess()`. Se falso, não captura e o
   resumo traz, no lugar do caminho:
   `screenshot: unavailable — Screen Recording is not granted to "<App>" (System Settings > Privacy &
-  Security > Screen Recording)`. Só nas chamadas que produziriam screenshot. Nunca chama
+  Security > Screen Recording; restart "<App>" afterwards)`. Só nas chamadas que produziriam screenshot
+  (`shouldCaptureScreenshot`: pedido, erro ou abertura de app). O resumo hoje só imprime `screenshot:`
+  com um caminho; precisa de uma entrada nova para esse texto. Nunca chama
   `CGRequestScreenCaptureAccess` (abriria um diálogo).
+- A captura roda num subprocesso para o ReplayKit não ficar preso no servidor. Não se sabe se
+  `CGPreflightScreenCaptureAccess()` no processo do servidor traz o mesmo problema: quem implementa mede
+  a CPU do servidor depois da chamada e, se subir, faz a checagem dentro do subprocesso.
 - O pedido de Acessibilidade que já existe (`AXIsProcessTrustedWithOptions` com prompt) não muda.
 
 ## Decisões minhas (não vieram do usuário)
@@ -130,7 +150,10 @@ Erros (texto exato, em inglês como os demais):
 - Caminho vazio ou terminado em submenu lista os itens em vez de dar erro.
 - A lista traz atalhos, marca de seleção e `disabled`.
 - Casamento em dois passos, sem casar por trecho.
-- Espera de até 3 s na primeira leitura de app que aceita `AXManualAccessibility`.
+- Espera de até 3 s na primeira leitura de app que tem `AXManualAccessibility` desligado, mesmo quando
+  essa leitura acontece com mouse e teclado bloqueados.
+- Dois itens com o mesmo título no mesmo menu são erro, não "pressiona o primeiro".
+- Resposta ambígua do app ao pressionar o item conta como sucesso com aviso, como no `click`.
 - O app nomeado nas mensagens de permissão é deduzido pela cadeia de processos pais; pode errar quando o
   sistema atribui a permissão a outro processo.
 
