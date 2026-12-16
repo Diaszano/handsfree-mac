@@ -592,6 +592,7 @@ def test_paste(client: MCPClient, pid: int) -> bool:
     elapsed = time.time() - start
     script = 'tell application "TextEdit" to get count of characters of text of front document'
     typed = subprocess.run(["osascript", "-e", script], capture_output=True, text=True).stdout.strip()
+    time.sleep(1.5)  # the clipboard comes back a second after the call, once the app has pasted
     clipboard = subprocess.run(["pbpaste"], capture_output=True, text=True).stdout
     checks = [
         (f"call succeeded in {elapsed:.1f}s (typing would take 30s)", result.status == "success" and elapsed < 5),
@@ -682,7 +683,7 @@ def test_browser(client: MCPClient) -> bool:
     client.call_tool("handsfree_scroll_and_traverse", {**center, "deltaY": 100000})
     time.sleep(1)
     result = client.call_tool("handsfree_scroll_and_traverse", {**center, "deltaY": 100000})
-    checks.append(("scrolling at the end of the page reports no changes", "No changes." in result.raw))
+    checks.append(("scrolling at the end of the page brings nothing new", "Nothing new on screen." in result.raw))
 
     for name, passed in checks:
         (ok if passed else fail)(name)

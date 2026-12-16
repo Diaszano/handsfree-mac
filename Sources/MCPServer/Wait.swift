@@ -8,7 +8,18 @@ func containsElement(_ response: ResponseData, text: String) -> Bool {
 
 /// Seconds to wait for `waitFor`: 5 by default, kept short enough to fit the input guard's 30 s watchdog.
 func clampedWaitTimeout(_ requested: Double?) -> Double {
-    min(max(requested ?? 5, 0.5), 15)
+    clampedSeconds(requested, default: 5, in: 0.5...15)
+}
+
+/// `value` kept inside `range`; missing, NaN or infinite values (numbers can arrive as strings) give the default.
+func clampedSeconds(_ value: Double?, default defaultValue: Double, in range: ClosedRange<Double>) -> Double {
+    guard let value, value.isFinite else { return defaultValue }
+    return min(max(value, range.lowerBound), range.upperBound)
+}
+
+/// The wait that still fits before the input guard's watchdog releases it mid-call, leaving 3 s for the rest.
+func waitBudget(requested: Double, elapsed: Double, watchdog: Double) -> Double {
+    max(0.5, min(requested, watchdog - 3 - elapsed))
 }
 
 /// Traverses until an element containing `text` shows up, the timeout passes or `shouldStop` says so (Esc).

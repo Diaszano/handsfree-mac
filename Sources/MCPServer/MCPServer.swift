@@ -1142,10 +1142,14 @@ func buildCompactSummary(
     case "handsfree_scroll_and_traverse":
         let (x, y) = optionalPoint(from: params.arguments)
         let deltaY = ((try? getOptionalInt(from: params.arguments, key: "deltaY")) ?? nil) ?? 0
-        let revealed = toolResponse.diff?.added.count ?? 0
-        summaryLine =
-            "Scrolled deltaY=\(deltaY) at (\(x),\(y)). "
-            + (revealed == 0 ? "No changes." : "\(revealed) now on screen.")
+        // "Nothing new" is not "end of content": elements without text or already inside the window do not count
+        let outcome: String
+        switch toolResponse.diff?.added.count {
+        case nil: outcome = "No diff."
+        case 0: outcome = "Nothing new on screen."
+        case let revealed?: outcome = "\(revealed) now on screen."
+        }
+        summaryLine = "Scrolled deltaY=\(deltaY) at (\(x),\(y)). \(outcome)"
 
     case "handsfree_hover_and_traverse":
         let (x, y) = optionalPoint(from: params.arguments)
@@ -1669,6 +1673,10 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
         : windowBounds.minY - point.y
     let maxSteps = 30
     var scrolledLines: CGFloat = 0
+    // Only content coming down from above passes under a toolbar. Capped (a toolbar is a few lines tall) so an
+    // app that hit-tests oddly is still clicked, as before.
+    var coveredSteps = 0
+    func mayBeCovered() -> Bool { !scrollingUp && coveredSteps < 6 }
     /// Wheel delta for the next step, from the distance still to cover. The held element's frame follows the
     /// scroll, so it gives the live distance (and the direction, should a step overshoot); without it, the
     /// initial distance minus what was already scrolled.
@@ -1713,22 +1721,28 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
                 getAXElementText(el) == targetText ? getAXElementFrame(el) : nil
             }
             if let frame = heldFrame,
-                windowBounds.insetBy(dx: 0, dy: 15).contains(CGPoint(x: frame.midX, y: frame.midY)),
-                isUncovered(
-                    appElement: appElement, center: CGPoint(x: frame.midX, y: frame.midY), targetText: targetText,
-                    targetFrame: frame)
+                windowBounds.insetBy(dx: 0, dy: 15).contains(CGPoint(x: frame.midX, y: frame.midY))
             {
-                fputs(
-                    "log: scrollIntoViewIfNeeded: \"\(targetText)\" in view at \(frame) after \(step) steps\n", stderr)
-                try? await Task.sleep(nanoseconds: 100_000_000)
-                return CGPoint(x: frame.midX, y: frame.midY)
+                let center = CGPoint(x: frame.midX, y: frame.midY)
+                if !mayBeCovered()
+                    || isUncovered(appElement: appElement, center: center, targetText: targetText, targetFrame: frame)
+                {
+                    fputs(
+                        "log: scrollIntoViewIfNeeded: \"\(targetText)\" in view at \(frame) after \(step) steps\n",
+                        stderr)
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                    return center
+                }
+                coveredSteps += 1
             }
 
             // Full tree search every 5th step (the app may have recreated the element),
             // or every step when the held element is gone or shows other text
             if heldFrame == nil || step % 5 == 0,
                 let foundCenter = findElementByText(root: windowElement, text: targetText, viewport: windowBounds),
-                isUncovered(appElement: appElement, center: foundCenter, targetText: targetText, targetFrame: heldFrame)
+                heldFrame == nil || !mayBeCovered()
+                    || isUncovered(
+                        appElement: appElement, center: foundCenter, targetText: targetText, targetFrame: heldFrame)
             {
                 fputs(
                     "log: scrollIntoViewIfNeeded: found \"\(targetText)\" at \(foundCenter) after \(step) steps\n",
@@ -1742,11 +1756,6 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
             stderr)
         if let el = targetElement, let frame = getAXElementFrame(el) {
             fputs("log: scrollIntoViewIfNeeded: final element frame=\(frame)\n", stderr)
-            // In the window but never confirmed by the hit-test (an app that hit-tests oddly): click it as
-            // before rather than fail
-            if getAXElementText(el) == targetText, windowBounds.contains(CGPoint(x: frame.midX, y: frame.midY)) {
-                return CGPoint(x: frame.midX, y: frame.midY)
-            }
         }
         return nil
     } else {
@@ -1897,7 +1906,8 @@ func setupAndStartServer() async throws -> Server {
         var savedCursorPos: CGPoint?
         var guardEngaged = false
         var pressedWithModifiers = false
-        var pasteboardSnapshot: PasteboardSnapshot?  // the user's clipboard, when the text was pasted
+        var pasteRestore: PasteRestore?  // the user's clipboard, when the text was pasted
+        let callStart = Date()
         func restoreInput() {
             if guardEngaged {
                 InputGuard.shared.disengage()
@@ -1915,9 +1925,9 @@ func setupAndStartServer() async throws -> Server {
             }
             savedCursorPos = nil
             savedFrontmostApp = nil
-            if let snapshot = pasteboardSnapshot {
-                restorePasteboard(snapshot)
-                pasteboardSnapshot = nil
+            if let restore = pasteRestore {
+                pasteRestore = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + pasteRestoreDelay) { restorePasteboard(restore) }
             }
             // Last: the cursor-restore event above is built from the current state and would hold them again
             if pressedWithModifiers {
@@ -2074,8 +2084,8 @@ func setupAndStartServer() async throws -> Server {
                     let paste = try getOptionalBool(from: params.arguments, key: "paste")
                     let input = await textInputAction(textToType, requested: paste)
                     additionalActions.append(input.action)
-                    if let snapshot = input.snapshot {
-                        pasteboardSnapshot = snapshot
+                    if let restore = input.restore {
+                        pasteRestore = restore
                         pressedWithModifiers = true
                     }
                 }
@@ -2093,8 +2103,8 @@ func setupAndStartServer() async throws -> Server {
                 let paste = try getOptionalBool(from: params.arguments, key: "paste")
                 let input = await textInputAction(text, requested: paste)
                 primaryAction = .input(action: input.action)
-                if let snapshot = input.snapshot {
-                    pasteboardSnapshot = snapshot
+                if let restore = input.restore {
+                    pasteRestore = restore
                     pressedWithModifiers = true
                 }
                 options.pidForTraversal = reqPid
@@ -2203,7 +2213,8 @@ func setupAndStartServer() async throws -> Server {
                 let to = CGPoint(
                     x: try getRequiredDouble(from: params.arguments, key: "toX"),
                     y: try getRequiredDouble(from: params.arguments, key: "toY"))
-                let duration = min(max(try getOptionalDouble(from: params.arguments, key: "duration") ?? 0.5, 0.1), 5)
+                let duration = clampedSeconds(
+                    try getOptionalDouble(from: params.arguments, key: "duration"), default: 0.5, in: 0.1...5)
                 dragRequest = (from, to, duration)
                 lastClickPoint = to
                 primaryAction = .traverseOnly
@@ -2304,8 +2315,12 @@ func setupAndStartServer() async throws -> Server {
                 searchTraversal = try await Task { @MainActor in
                     try traverseAccessibilityTree(pid: pid, onlyVisibleElements: onlyVisible)
                 }.value
-                try await dragMouse(from: drag.from, to: drag.to, duration: drag.duration)
-                try? await Task.sleep(nanoseconds: UInt64(options.delayAfterAction * 1_000_000_000))
+                try InputGuard.shared.throwIfCancelled()
+                try await dragMouse(
+                    from: drag.from, to: drag.to, duration: drag.duration,
+                    shouldStop: { InputGuard.shared.wasCancelled })
+                let settle = clampedSeconds(options.delayAfterAction, default: 0.2, in: 0...10)
+                try? await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
                 try InputGuard.shared.throwIfCancelled()
             }
 
@@ -2382,8 +2397,15 @@ func setupAndStartServer() async throws -> Server {
                 let waitPid = options.pidForTraversal ?? actionResult.traversalPid ?? actionResult.openResult?.pid
             {
                 let onlyVisible = options.onlyVisibleElements
+                // Only a call that engaged the guard can be cancelled, and only it has a watchdog to fit in
+                let guarded = guardEngaged
+                let waitTimeout =
+                    guarded
+                    ? waitBudget(
+                        requested: waitTimeout, elapsed: Date().timeIntervalSince(callStart),
+                        watchdog: InputGuard.shared.watchdogTimeout) : waitTimeout
                 let waited = await waitForElement(
-                    text: waitFor, timeout: waitTimeout, shouldStop: { InputGuard.shared.wasCancelled }
+                    text: waitFor, timeout: waitTimeout, shouldStop: { guarded && InputGuard.shared.wasCancelled }
                 ) {
                     try? await Task { @MainActor in
                         try traverseAccessibilityTree(pid: waitPid, onlyVisibleElements: onlyVisible)

@@ -11,8 +11,10 @@ func dragPath(from: CGPoint, to: CGPoint, steps: Int = 20) -> [CGPoint] {
     }
 }
 
-/// Presses the left button at `from`, moves to `to` over `duration` seconds and releases.
-func dragMouse(from: CGPoint, to: CGPoint, duration: Double) async throws {
+/// Presses the left button at `from`, moves to `to` over `duration` seconds and releases. When `shouldStop`
+/// turns true mid-way (Esc), the pointer goes back and the button is released where the drag began, so
+/// nothing is dropped; then `InputGuardCancelled` is thrown.
+func dragMouse(from: CGPoint, to: CGPoint, duration: Double, shouldStop: () -> Bool = { false }) async throws {
     let source = CGEventSource(stateID: .hidSystemState)
     func post(_ type: CGEventType, at point: CGPoint) throws {
         guard
@@ -27,9 +29,16 @@ func dragMouse(from: CGPoint, to: CGPoint, duration: Double) async throws {
         // Apps start a drag only after the button has been down for a moment
         try await Task.sleep(nanoseconds: 100_000_000)
         for point in path {
+            if shouldStop() {
+                try post(.leftMouseDragged, at: from)
+                try post(.leftMouseUp, at: from)
+                throw InputGuardCancelled()
+            }
             try post(.leftMouseDragged, at: point)
             try await Task.sleep(nanoseconds: UInt64(duration / Double(path.count) * 1_000_000_000))
         }
+    } catch is InputGuardCancelled {
+        throw InputGuardCancelled()  // already released at the origin
     } catch {
         try? post(.leftMouseUp, at: to)  // never leave the button held
         throw error

@@ -16,6 +16,14 @@ struct WaitTests {
         #expect(clampedWaitTimeout(nil) == 5)
         #expect(clampedWaitTimeout(60) == 15)
         #expect(clampedWaitTimeout(0) == 0.5)
+        #expect(clampedWaitTimeout(.nan) == 5)
+    }
+
+    // The input guard releases itself after its watchdog time: the wait must end before that
+    @Test func test_waitBudget_fitsInsideTheWatchdog() {
+        #expect(waitBudget(requested: 15, elapsed: 2, watchdog: 30) == 15)
+        #expect(waitBudget(requested: 15, elapsed: 20, watchdog: 30) == 7)
+        #expect(waitBudget(requested: 15, elapsed: 29, watchdog: 30) == 0.5)
     }
 
     @Test func test_waitForElement_returnsWhenItAppears() async {

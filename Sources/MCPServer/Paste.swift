@@ -19,9 +19,31 @@ func snapshotPasteboard(_ pasteboard: NSPasteboard = .general) -> PasteboardSnap
     }
 }
 
-func restorePasteboard(_ snapshot: PasteboardSnapshot, to pasteboard: NSPasteboard = .general) {
+/// Markers clipboard managers honour (nspasteboard.org): the pasted text may be a password, so it should not
+/// be recorded in clipboard history or synced to other devices.
+let concealedPasteboardType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+let transientPasteboardType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+
+/// What to put back after a paste, and the pasteboard's change count while it still holds our text.
+struct PasteRestore {
+    let snapshot: PasteboardSnapshot
+    let changeCount: Int
+}
+
+/// The target app reads the pasteboard when it handles Command+V, not when the key is posted, so the
+/// restore waits this long after the call.
+/// shortcut: a fixed wait cannot prove the app pasted, an app frozen for longer pastes the old clipboard; upgrade
+/// to checking that the text reached the field if that shows up.
+let pasteRestoreDelay = 1.0
+
+/// Pastes still waiting for their restore, so a paste that starts meanwhile keeps the user's content, not ours.
+@MainActor private var pendingPastes: [NSPasteboard.Name: PasteRestore] = [:]
+
+/// Puts the snapshot back, unless something else was copied since our paste: that content is newer and stays.
+func restorePasteboard(_ restore: PasteRestore, to pasteboard: NSPasteboard = .general) {
+    guard pasteboard.changeCount == restore.changeCount else { return }
     pasteboard.clearContents()
-    let items = snapshot.map { contents -> NSPasteboardItem in
+    let items = restore.snapshot.map { contents -> NSPasteboardItem in
         let item = NSPasteboardItem()
         for (type, data) in contents { item.setData(data, forType: type) }
         return item
@@ -30,14 +52,21 @@ func restorePasteboard(_ snapshot: PasteboardSnapshot, to pasteboard: NSPasteboa
 }
 
 /// The input action that enters `text`: typing, or Command+V after putting the text on the pasteboard.
-/// A returned snapshot is the pasteboard's previous content, for the caller to restore after the action.
+/// A returned restore holds the pasteboard's previous content, for the caller to put back after the action.
 @MainActor
 func textInputAction(_ text: String, requested: Bool?, pasteboard: NSPasteboard = .general) -> (
-    action: InputAction, snapshot: PasteboardSnapshot?
+    action: InputAction, restore: PasteRestore?
 ) {
     guard shouldPaste(text: text, requested: requested) else { return (.type(text: text), nil) }
-    let snapshot = snapshotPasteboard(pasteboard)
+    var snapshot = snapshotPasteboard(pasteboard)
+    if let pending = pendingPastes[pasteboard.name], pending.changeCount == pasteboard.changeCount {
+        snapshot = pending.snapshot  // the pasteboard still holds an earlier paste of ours
+    }
     pasteboard.clearContents()
     pasteboard.setString(text, forType: .string)
-    return (.press(keyName: resolveKeyName("v"), flags: .maskCommand), snapshot)
+    pasteboard.setString("", forType: concealedPasteboardType)
+    pasteboard.setString("", forType: transientPasteboardType)
+    let restore = PasteRestore(snapshot: snapshot, changeCount: pasteboard.changeCount)
+    pendingPastes[pasteboard.name] = restore
+    return (.press(keyName: resolveKeyName("v"), flags: .maskCommand), restore)
 }
