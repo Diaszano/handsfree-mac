@@ -93,11 +93,18 @@ Sets kAXSelectedAttribute on the element named by `ref` or under (x, y). For tab
 - `width`, `height` (number, optional): Element dimensions; when both are given the hit test uses the center
 - `selected` (boolean, optional): true (default) to select, false to deselect
 
-### 9. handsfree_list_apps
+### 9. handsfree_menu_and_traverse
+
+Presses a menu bar item by its path of titles through accessibility, without opening the menu on screen. A path that stops at a menu or submenu (or an empty path, for the menu bar) lists its items instead: one per line with shortcut, `▸` submenu, `✓` checked, `disabled`. Titles are the app's own; case and a trailing `…` are ignored, substrings never match, and a wrong title is an error listing the available ones. An app in the background disables its document commands and may show stale titles: pressing such an item activates the app for that call, then gives the focus back (the summary's `note:` says so). The Apple menu is out of reach.
+
+- `pid` (number, required): Process ID of the target application
+- `path` (array of strings, required): Menu titles from the menu bar down; `[]` lists the menu bar
+
+### 10. handsfree_list_apps
 
 Lists running apps (those with a Dock icon) with their PIDs, bundle IDs and windows, one line per app and per window. Activates nothing and takes no parameters; use it to get a PID without bringing the app to the front.
 
-### 10. handsfree_drag_and_traverse
+### 11. handsfree_drag_and_traverse
 
 Drags with the left mouse button: reorder items, resize, move sliders, drop files.
 
@@ -106,14 +113,14 @@ Drags with the left mouse button: reorder items, resize, move sliders, drop file
 - `toX`, `toY` (number, required): Where the drag ends
 - `duration` (number, optional): Seconds the drag takes (default 0.5, between 0.1 and 5)
 
-### 11. handsfree_hover_and_traverse
+### 12. handsfree_hover_and_traverse
 
 Moves the pointer over a point without clicking, to reveal tooltips and hover menus. Raise `delayAfterAction` for slow tooltips.
 
 - `pid` (number, required): Process ID of the target application
 - `x`, `y` (number, required): Top-left of the element; with `width` and `height` the pointer rests on its center
 
-### 12. handsfree_refresh_traversal
+### 13. handsfree_refresh_traversal
 
 Reads the current accessibility tree without performing any action. Useful for checking UI state.
 
@@ -166,6 +173,8 @@ The server uses three macOS system APIs:
 - **Response files:** Full traversal data is written to a private per-user directory (`$TMPDIR/handsfree-mac/`) as text files to keep MCP responses compact. Each line follows the format: `[AXButton (button)] "Open" x:680 y:520 w:80 h:30 visible`
 - **Element state:** State tokens follow `visible`, only when not default: disabled, focused, selected, checked, unchecked, mixed, expanded, value:N. A state change shows in a diff as `~ [AXCheckBox] "Wi-Fi" | state: 'unchecked' -> 'checked'`.
 - **Element refs:** Each line ends with the element's id, `#e42`: pass it as `ref` to click, press_ax, set_value and set_selected instead of coordinates. It names the element itself, wherever it has moved. A ref lasts while the element keeps appearing in the app's reads; a stale one is an error that asks for a new read.
+- **Electron apps:** On the first read of each app the server sets `AXManualAccessibility`, which Chromium-based apps need before they expose their tree, and waits up to 3 s for it.
+- **Permissions:** A missing Accessibility permission is an error naming the host app; a missing Screen Recording permission shows as `screenshot: unavailable — …` in the summary.
 - **Accessibility-first click:** With `ref` or `element`, a click goes through the accessibility API when the element takes AXPress, without taking the user's focus or moving the pointer; the summary's `method:` line says `ax-press` or `synthetic-click`, and `synthetic: true` forces a mouse click. press_ax, set_value and set_selected never activate the app. When more than 10 elements only moved, a diff gives their count instead of listing them.
 - **Reading never takes focus:** the tree is read without activating the app, in one batched call per element; `handsfree_refresh_traversal` leaves the front app untouched.
 
