@@ -2167,6 +2167,10 @@ let serverInstructions = """
 
     Menus: handsfree_menu_and_traverse presses a menu bar item by `path`, e.g. ["File", "Export As", "PDF…"], without opening the menu on screen. A path that stops at a menu or submenu (or [] for the menu bar) lists its items with shortcuts instead. Titles are the app's own, in its language; a wrong one is an error that lists the available ones. An app in the background disables its document commands and may show stale titles: pressing such an item activates the app for that call, then gives the focus back.
 
+    Windows: handsfree_window_and_traverse acts on one window with `action`: raise, move (x, y), resize (width, height), minimize, restore or close. Target it with `ref` (any element of the window) or `title`; without either, the app's main window. Only raise brings the app to the front. The summary gives the position or size the app actually applied.
+
+    Clipboard: handsfree_clipboard reads the clipboard's text (action: "read") or replaces it (action: "write", text). Read it only when the task needs what the user copied. Content its source marked as confidential, as password managers do, is not read. A write discards what the user had copied.
+
     A click by `ref` or `element` goes through the accessibility API when the element takes AXPress, without taking the user's focus; the summary's `method:` line says ax-press or synthetic-click. If ax-press changed nothing, repeat with synthetic: true.
     """
 
