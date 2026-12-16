@@ -608,7 +608,11 @@ def test_browser(client: MCPClient) -> bool:
     section("Test: scrolling in a browser (Safari)")
     fixture = os.path.join(PROJECT_ROOT, "scripts", "fixtures", "long.html")
     subprocess.run(["open", "-a", "Safari", fixture], check=True)
-    time.sleep(3)
+    time.sleep(2)
+    # Navigate again: a tab left over from an earlier run keeps its scroll position and loaded content
+    reload = f'tell application "Safari" to set URL of front document to "file://{fixture}"'
+    subprocess.run(["osascript", "-e", reload], check=True)
+    time.sleep(2)
     pid = client.call_tool("handsfree_open_application_and_traverse", {"identifier": "Safari"}).pid
 
     def line(label: str) -> Optional[dict]:
@@ -636,9 +640,12 @@ def test_browser(client: MCPClient) -> bool:
     client.call_tool("handsfree_scroll_and_traverse", {**center, "deltaY": -500})
     time.sleep(1)
     top = line("LINHA-005")
-    client.call_tool("handsfree_scroll_and_traverse", {**center, "deltaY": 10})
+    scrolled = client.call_tool("handsfree_scroll_and_traverse", {**center, "deltaY": 10})
     time.sleep(1)
     down = line("LINHA-005")
+    diff_lines = len(open(scrolled.file).read().splitlines())
+    checks.append((f"scroll diff lists only what came on screen ({diff_lines} lines)",
+                   "now on screen" in scrolled.raw and diff_lines < 60))
     checks.append(("positive deltaY scrolls down", bool(top and down and down["y"] < top["y"])))
     client.call_tool("handsfree_scroll_and_traverse", {**center, "deltaY": -10})
     time.sleep(1)
@@ -656,11 +663,26 @@ def test_browser(client: MCPClient) -> bool:
     checks.append(("clicking the menu bar does not scroll the page", bool(after and after["y"] == before["y"])))
 
     last = [e for e in _elements(client, pid) if e["text"].startswith("LINHA-") and "width" in e][-1]
-    result = client.call_tool("handsfree_click_and_traverse", {"pid": pid, **_box(last)})
+    client.call_tool("handsfree_click_and_traverse", {"pid": pid, **_box(last)})
+    time.sleep(0.5)
+    checks.append((f"click reaches {last['text']}, thousands of pixels below", title() == "CLICOU-" + last["text"][-3:]))
+
+    first = line("LINHA-001")
+    client.call_tool("handsfree_click_and_traverse", {"pid": pid, **_box(first)})
+    time.sleep(0.5)
+    checks.append((f"click reaches LINHA-001, {-first['y']} px above", first["y"] < -3000 and title() == "CLICOU-001"))
+
+    far = {"pid": pid, "x": center["x"], "y": center["y"] + 200000}
+    result = client.call_tool("handsfree_click_and_traverse", far)
     checks.append(("an unreachable target is an error, not a blind click", "Could not scroll" in result.raw))
 
     result = client.call_tool("handsfree_scroll_and_traverse", {"pid": pid, "x": center["x"], "y": -5000, "deltaY": 3})
     checks.append(("scrolling outside every window is an error", "outside every window" in result.raw))
+
+    client.call_tool("handsfree_scroll_and_traverse", {**center, "deltaY": 100000})
+    time.sleep(1)
+    result = client.call_tool("handsfree_scroll_and_traverse", {**center, "deltaY": 100000})
+    checks.append(("scrolling at the end of the page reports no changes", "No changes." in result.raw))
 
     for name, passed in checks:
         (ok if passed else fail)(name)

@@ -827,7 +827,28 @@ func onScreenOnly<T: VisibleElement>(_ elements: [T]) -> [T] {
     return elements.filter { $0.in_viewport == true || $0.role.hasPrefix("AXMenu") }
 }
 
-func buildToolResponse(_ result: ActionResult, hasDiff: Bool, onlyVisible: Bool = false) -> ToolResponse {
+/// What a scroll brought on screen: elements visible after it that were not visible before. Matched by role,
+/// text and size as a multiset, because a scroll moves every element and a positional diff reports them all.
+func newlyVisible(before: [EnrichedElementData], after: [EnrichedElementData]) -> [EnrichedElementData] {
+    func key(_ element: EnrichedElementData) -> String? {
+        guard element.in_viewport == true, let text = element.text, !text.isEmpty else { return nil }
+        return "\(element.role)|\(text)|\(Int(element.width ?? 0))|\(Int(element.height ?? 0))"
+    }
+    var seen: [String: Int] = [:]
+    for element in before { if let key = key(element) { seen[key, default: 0] += 1 } }
+    return after.filter { element in
+        guard let key = key(element) else { return false }
+        if let count = seen[key], count > 0 {
+            seen[key] = count - 1
+            return false
+        }
+        return true
+    }
+}
+
+func buildToolResponse(
+    _ result: ActionResult, hasDiff: Bool, onlyVisible: Bool = false, scrollDiff: Bool = false
+) -> ToolResponse {
     var windowBounds =
         getWindowBoundsFromTraversal(result.traversalAfter)
         ?? getWindowBoundsFromTraversal(result.traversalBefore)
@@ -864,7 +885,18 @@ func buildToolResponse(_ result: ActionResult, hasDiff: Bool, onlyVisible: Bool 
     response.windowBounds = windowBounds
     response.sheetDetected = sheetDetected ? true : nil
 
-    if hasDiff, let beforeTraversal = result.traversalBefore, let afterTraversal = result.traversalAfter {
+    if hasDiff, scrollDiff, let beforeTraversal = result.traversalBefore, let afterTraversal = result.traversalAfter {
+        let before = enrichResponseData(beforeTraversal, windowBounds: windowBounds, allWindowBounds: allWindowBounds)
+        let after = enrichResponseData(afterTraversal, windowBounds: windowBounds, allWindowBounds: allWindowBounds)
+        let added = newlyVisible(before: before.elements, after: after.elements)
+            .filter { !isScrollBarNoise($0.role) }
+            .map {
+                DiffElementData(
+                    role: $0.role, text: $0.text, in_viewport: $0.in_viewport, x: $0.x, y: $0.y, width: $0.width,
+                    height: $0.height)
+            }
+        response.diff = EnrichedTraversalDiff(added: added, removed: [], modified: [])
+    } else if hasDiff, let beforeTraversal = result.traversalBefore, let afterTraversal = result.traversalAfter {
         let rawDiff = diffTraversals(before: beforeTraversal, after: afterTraversal)
         let afterText = TextIndex(afterTraversal)
         let beforeText = TextIndex(beforeTraversal)
@@ -1110,8 +1142,10 @@ func buildCompactSummary(
     case "handsfree_scroll_and_traverse":
         let (x, y) = optionalPoint(from: params.arguments)
         let deltaY = ((try? getOptionalInt(from: params.arguments, key: "deltaY")) ?? nil) ?? 0
-        let diffSummary = buildDiffSummary(toolResponse.diff)
-        summaryLine = "Scrolled deltaY=\(deltaY) at (\(x),\(y)). \(diffSummary)"
+        let revealed = toolResponse.diff?.added.count ?? 0
+        summaryLine =
+            "Scrolled deltaY=\(deltaY) at (\(x),\(y)). "
+            + (revealed == 0 ? "No changes." : "\(revealed) now on screen.")
 
     case "handsfree_hover_and_traverse":
         let (x, y) = optionalPoint(from: params.arguments)
@@ -1573,6 +1607,31 @@ func hittableRole(appElement: AXUIElement, point: CGPoint) -> String? {
     return role
 }
 
+/// Wheel lines for one auto-scroll step: as much of the remaining distance as fits in half a viewport (so the
+/// target is never jumped over), at least one line. A line is about 40 px (measured in Safari).
+func scrollStepLines(distance: CGFloat, viewportHeight: CGFloat, lineHeight: CGFloat = 40) -> Int32 {
+    Int32(max(1, min(distance, viewportHeight / 2) / lineHeight))
+}
+
+/// True when the element the app hit-tests at the target's center is the target itself or a part of it
+/// (a label inside a button), and not something drawn over it.
+func hitIsTarget(hitText: String?, hitFrame: CGRect?, targetText: String, targetFrame: CGRect?) -> Bool {
+    if hitText == targetText { return true }
+    if let hitFrame, let targetFrame { return targetFrame.insetBy(dx: -2, dy: -2).contains(hitFrame) }
+    return false
+}
+
+/// False when the app reports something else at `center`: content scrolled up first enters the window under
+/// the app's toolbar, where a click would land on the toolbar. True when the hit-test itself fails.
+func isUncovered(appElement: AXUIElement, center: CGPoint, targetText: String, targetFrame: CGRect?) -> Bool {
+    var hit: AXUIElement?
+    guard AXUIElementCopyElementAtPosition(appElement, Float(center.x), Float(center.y), &hit) == .success, let hit
+    else { return true }
+    return hitIsTarget(
+        hitText: getAXElementText(hit), hitFrame: getAXElementFrame(hit), targetText: targetText,
+        targetFrame: targetFrame)
+}
+
 func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
     let appElement = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(appElement, 5.0)
@@ -1608,22 +1667,40 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
         scrollingUp
         ? point.y - windowBounds.maxY
         : windowBounds.minY - point.y
-    // Scale lines per step to distance: 1 line for tiny offsets, up to 3 for large ones.
-    // Each scroll line ≈ 20-40px, so 1 line is enough when distance < 80px.
-    let linesPerStep: Int32 = distance < 80 ? 1 : (distance < 250 ? 2 : 3)
-    let scrollDirection: Int32 = scrollingUp ? -linesPerStep : linesPerStep
     let maxSteps = 30
+    var scrolledLines: CGFloat = 0
+    /// Wheel delta for the next step, from the distance still to cover. The held element's frame follows the
+    /// scroll, so it gives the live distance (and the direction, should a step overshoot); without it, the
+    /// initial distance minus what was already scrolled.
+    func nextStep() -> Int32 {
+        var below = scrollingUp
+        var remaining = distance - scrolledLines * 40
+        if let element = targetElement, targetText == nil || getAXElementText(element) == targetText,
+            let frame = getAXElementFrame(element)
+        {
+            if frame.midY > windowBounds.maxY {
+                (below, remaining) = (true, frame.midY - windowBounds.maxY)
+            } else if frame.midY < windowBounds.minY {
+                (below, remaining) = (false, windowBounds.minY - frame.midY)
+            } else {
+                remaining = 0
+            }
+        }
+        let lines = scrollStepLines(distance: max(remaining, 0), viewportHeight: windowBounds.height)
+        scrolledLines += CGFloat(lines)
+        return below ? -lines : lines  // negative reveals what is below
+    }
 
     if let targetText = targetText {
         // CASE 1: We have the element's text - scroll and search by text
         fputs(
-            "log: scrollIntoViewIfNeeded: target text=\"\(targetText)\", distance=\(distance)px, lines/step=\(linesPerStep), dir=\(scrollDirection)\n",
+            "log: scrollIntoViewIfNeeded: target text=\"\(targetText)\", distance=\(distance)px\n",
             stderr)
 
         for step in 1...maxSteps {
             guard
                 let scrollEvent = CGEvent(
-                    scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: scrollDirection, wheel2: 0,
+                    scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: nextStep(), wheel2: 0,
                     wheel3: 0)
             else { return nil }
             scrollEvent.location = CGPoint(x: point.x, y: windowBounds.midY)
@@ -1636,7 +1713,10 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
                 getAXElementText(el) == targetText ? getAXElementFrame(el) : nil
             }
             if let frame = heldFrame,
-                windowBounds.insetBy(dx: 0, dy: 15).contains(CGPoint(x: frame.midX, y: frame.midY))
+                windowBounds.insetBy(dx: 0, dy: 15).contains(CGPoint(x: frame.midX, y: frame.midY)),
+                isUncovered(
+                    appElement: appElement, center: CGPoint(x: frame.midX, y: frame.midY), targetText: targetText,
+                    targetFrame: frame)
             {
                 fputs(
                     "log: scrollIntoViewIfNeeded: \"\(targetText)\" in view at \(frame) after \(step) steps\n", stderr)
@@ -1647,7 +1727,8 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
             // Full tree search every 5th step (the app may have recreated the element),
             // or every step when the held element is gone or shows other text
             if heldFrame == nil || step % 5 == 0,
-                let foundCenter = findElementByText(root: windowElement, text: targetText, viewport: windowBounds)
+                let foundCenter = findElementByText(root: windowElement, text: targetText, viewport: windowBounds),
+                isUncovered(appElement: appElement, center: foundCenter, targetText: targetText, targetFrame: heldFrame)
             {
                 fputs(
                     "log: scrollIntoViewIfNeeded: found \"\(targetText)\" at \(foundCenter) after \(step) steps\n",
@@ -1659,9 +1740,13 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
         fputs(
             "warning: scrollIntoViewIfNeeded: could not scroll \"\(targetText)\" into view after \(maxSteps) steps\n",
             stderr)
-        // Debug: final position
         if let el = targetElement, let frame = getAXElementFrame(el) {
             fputs("log: scrollIntoViewIfNeeded: final element frame=\(frame)\n", stderr)
+            // In the window but never confirmed by the hit-test (an app that hit-tests oddly): click it as
+            // before rather than fail
+            if getAXElementText(el) == targetText, windowBounds.contains(CGPoint(x: frame.midX, y: frame.midY)) {
+                return CGPoint(x: frame.midX, y: frame.midY)
+            }
         }
         return nil
     } else {
@@ -1689,7 +1774,7 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
         for step in 1...maxSteps {
             guard
                 let scrollEvent = CGEvent(
-                    scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: scrollDirection, wheel2: 0,
+                    scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: nextStep(), wheel2: 0,
                     wheel3: 0)
             else { return nil }
             scrollEvent.location = CGPoint(x: point.x, y: windowBounds.midY)
@@ -1722,7 +1807,7 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
                     guard
                         let se = CGEvent(
                             scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
-                            wheel1: scrollDirection > 0 ? linesPerStep : -linesPerStep, wheel2: 0, wheel3: 0)
+                            wheel1: scrollingUp ? -2 : 2, wheel2: 0, wheel3: 0)
                     else { return nil }
                     se.location = CGPoint(x: point.x, y: windowBounds.midY)
                     se.post(tap: .cghidEventTap)
@@ -2332,7 +2417,8 @@ func setupAndStartServer() async throws -> Server {
 
             // --- Build simplified response and serialize to JSON ---
             var toolResponse = buildToolResponse(
-                actionResult, hasDiff: hasDiff, onlyVisible: options.onlyVisibleElements)
+                actionResult, hasDiff: hasDiff, onlyVisible: options.onlyVisibleElements,
+                scrollDiff: params.name == scrollTool.name)
 
             // --- Detect cross-app handoff ---
             // After diff-based actions, check if a different app became frontmost
