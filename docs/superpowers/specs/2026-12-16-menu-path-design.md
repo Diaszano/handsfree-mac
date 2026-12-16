@@ -125,6 +125,10 @@ nos erros anteriores à ação, `Error processing parameters for tool …`, pode
 - **O menu Apple fica fora do alcance** (não é listado nem casado): ele é do sistema e traz Desligar,
   Reiniciar e Finalizar Sessão, pressionáveis em segundo plano.
 
+- **Electron: a espera só acontece quando a primeira leitura vem quase vazia** (até 20 elementos
+  posicionados). No Bruno a primeira leitura do servidor já vem inteira (110 elementos posicionados, com ou
+  sem o atributo), então esperar sempre custava 3 s por nada. O atributo continua sendo ligado.
+
 ### 2. Apps Electron
 
 - Na primeira leitura de cada pid enquanto o servidor roda, lê `AXManualAccessibility` do elemento do

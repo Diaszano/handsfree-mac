@@ -67,6 +67,7 @@ enum MenuError: Error, LocalizedError, Equatable {
     case noSubmenu(path: [String], next: String)
     case notAccepted(path: [String])
     case noMenuBar(pid: pid_t)
+    case notActivated(path: [String])
 
     var errorDescription: String? {
         switch self {
@@ -84,6 +85,9 @@ enum MenuError: Error, LocalizedError, Equatable {
             return "\(menuWhere(path)) has no submenu; the path continues with '\(next)'."
         case .notAccepted(let path): return "Menu item \(menuWhere(path)) did not accept AXPress."
         case .noMenuBar(let pid): return "The application with PID \(pid) has no menu bar."
+        case .notActivated(let path):
+            return "Menu item \(menuWhere(path)) is disabled while the app is in the background, "
+                + "and the app could not be brought to the front."
         }
     }
 }
@@ -94,14 +98,10 @@ func parseMenuPath(_ value: Value?) throws -> [String] {
     return path
 }
 
+/// `titles` is the path as the app spells it.
 enum MenuResult: Sendable {
-    case pressed(note: String?)
-    case listed(entries: [MenuEntry])
-}
-
-private enum MenuTarget {
-    case item(AXUIElement)
-    case list([MenuEntry])
+    case pressed(note: String?, titles: [String])
+    case listed(entries: [MenuEntry], titles: [String])
 }
 
 private func menuAttribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
@@ -145,10 +145,47 @@ private func menuEntry(_ item: AXUIElement) -> MenuEntry {
             modifiers: menuAttribute(item, kAXMenuItemCmdModifiersAttribute) as? Int))
 }
 
-/// Walks the app's menu bar along `path`, without opening anything on screen. Ends on the item to press, or on
-/// the items of a level when the path stops at the menu bar or at a submenu.
+enum MenuWalk<Node> {
+    case item(Node)
+    case list([Node])
+}
+
+/// Follows `path` down a menu tree: the item to press, or the items of the level the path stops at (the top
+/// for an empty path, a submenu otherwise), with the titles walked as the app spells them. `submenu` gives an
+/// item's own items, nil when it opens nothing.
+func walkMenu<Node>(
+    _ path: [String], from top: [Node], title: (Node) -> String, enabled: (Node) -> Bool,
+    submenu: (Node) throws -> [Node]?
+) throws -> (MenuWalk<Node>, [String]) {
+    var items = top
+    var walked: [String] = []
+    for (index, wanted) in path.enumerated() {
+        let titles = items.map(title)
+        let item: Node
+        switch matchMenuTitle(wanted, in: titles) {
+        case .found(let hit): item = items[hit]
+        case .missing: throw MenuError.missing(wanted: wanted, walked: walked, available: titles)
+        case .ambiguous(let hits):
+            throw MenuError.ambiguous(wanted: wanted, walked: walked, candidates: hits.map { titles[$0] })
+        }
+        walked.append(title(item))
+        let isLast = index == path.count - 1
+        let inside = try submenu(item)
+        // A disabled submenu can still be listed, never walked through or pressed
+        guard enabled(item) || (isLast && inside != nil) else { throw MenuError.disabled(path: walked) }
+        guard let inside else {
+            if isLast { return (.item(item), walked) }
+            throw MenuError.noSubmenu(path: walked, next: path[index + 1])
+        }
+        items = inside
+        if items.isEmpty, !isLast { throw MenuError.emptySubmenu(path: walked) }
+    }
+    return (.list(items), walked)
+}
+
+/// Walks the app's menu bar along `path`, without opening anything on screen.
 @MainActor
-private func resolveMenu(pid: pid_t, path: [String]) throws -> MenuTarget {
+private func resolveMenu(pid: pid_t, path: [String]) throws -> (MenuWalk<AXUIElement>, [String]) {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 5.0)
     var barRef: CFTypeRef?
@@ -158,31 +195,20 @@ private func resolveMenu(pid: pid_t, path: [String]) throws -> MenuTarget {
         throw MenuError.noMenuBar(pid: pid)
     }
     // Without the first item, the Apple menu: it is the system's (Shut Down, Restart, Log Out), not the app's
-    var items = Array(try menuLevel(barRef as! AXUIElement, pid: pid).dropFirst())  // swiftlint:disable:this force_cast
-    var walked: [String] = []
-    for (index, wanted) in path.enumerated() {
-        let titles = items.map(menuTitle)
-        let item: AXUIElement
-        switch matchMenuTitle(wanted, in: titles) {
-        case .found(let hit): item = items[hit]
-        case .missing: throw MenuError.missing(wanted: wanted, walked: walked, available: titles)
-        case .ambiguous(let hits):
-            throw MenuError.ambiguous(wanted: wanted, walked: walked, candidates: hits.map { titles[$0] })
-        }
-        walked.append(menuTitle(item))
-        let isLast = index == path.count - 1
-        // A disabled submenu can still be listed, never walked through or pressed
-        guard menuEnabled(item) || (isLast && submenu(of: item) != nil) else {
-            throw MenuError.disabled(path: walked)
-        }
-        guard let menu = submenu(of: item) else {
-            if isLast { return .item(item) }
-            throw MenuError.noSubmenu(path: walked, next: path[index + 1])
-        }
-        items = try menuLevel(menu, pid: pid)
-        if items.isEmpty, !isLast { throw MenuError.emptySubmenu(path: walked) }
+    let top = Array(try menuLevel(barRef as! AXUIElement, pid: pid).dropFirst())  // swiftlint:disable:this force_cast
+    return try walkMenu(
+        path, from: top, title: menuTitle, enabled: menuEnabled,
+        submenu: { item in try submenu(of: item).map { try menuLevel($0, pid: pid) } })
+}
+
+/// What a listing needs said about it, if anything.
+func menuListingNote(entries: [MenuEntry], appIsActive: Bool) -> String? {
+    if entries.isEmpty { return "This menu has no items: some apps build a menu only when it opens on screen." }
+    if !appIsActive, entries.contains(where: { !$0.enabled }) {
+        return
+            "The app is in the background: an item marked disabled may only need the app in front. Pressing it by path activates the app when needed."
     }
-    return .list(items.map(menuEntry))
+    return nil
 }
 
 /// True when the path only fails for being disabled while the app is in the background: an inactive app has no
@@ -214,18 +240,24 @@ func runMenuRequest(
     var outcome = ActionOutcome(traversalPid: pid)
     // The app re-enables its commands a moment after coming to the front
     let deadline = Date().addingTimeInterval(justActivated ? 2 : 0)
-    var target: MenuTarget?
-    while target == nil {
+    var resolved: (MenuWalk<AXUIElement>, [String])?
+    while resolved == nil {
         if isCancelled() { throw InputGuardCancelled() }
         do {
-            target = try resolveMenu(pid: pid, path: path)
-        } catch MenuError.disabled where Date() < deadline {
+            resolved = try resolveMenu(pid: pid, path: path)
+        } catch MenuError.disabled(let walked) where justActivated {
+            // Still in the background: waiting longer would only block the user's input
+            guard NSRunningApplication(processIdentifier: pid)?.isActive == true else {
+                throw MenuError.notActivated(path: walked)
+            }
+            guard Date() < deadline else { throw MenuError.disabled(path: walked) }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
     }
+    let (target, titles) = resolved!
     let item: AXUIElement
-    switch target! {
-    case .list(let entries): return (outcome, .listed(entries: entries))
+    switch target {
+    case .list(let items): return (outcome, .listed(entries: items.map(menuEntry), titles: titles))
     case .item(let found): item = found
     }
     func read() -> (ResponseData?, String?) {
@@ -240,10 +272,10 @@ func runMenuRequest(
     if isCancelled() { throw InputGuardCancelled() }
     // As a click does: an ambiguous answer counts as pressed, with a caution, because the diff tells
     guard let note = try? clickAfterPress(axPress(item), ref: "", pid: pid) else {
-        throw MenuError.notAccepted(path: path)
+        throw MenuError.notAccepted(path: titles)
     }
     let settle = clampedSeconds(options.delayAfterAction, default: 0.2, in: 0...10)
     try? await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
     (outcome.traversalAfter, outcome.traversalAfterError) = read()
-    return (outcome, .pressed(note: note))
+    return (outcome, .pressed(note: note, titles: titles))
 }

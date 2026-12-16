@@ -2838,23 +2838,20 @@ func setupAndStartServer() async throws -> Server {
             toolResponse.actionTarget = clickTarget
             toolResponse.actionNote = clickNote
             switch menuResult {
-            case .pressed(let note):
+            case .pressed(let note, let titles):
                 let activated =
                     menuActivates
                     ? "The item is disabled while the app is in the background, so the app was activated for this call."
                     : nil
-                toolResponse.menuPath = menuPath
+                toolResponse.menuPath = titles
                 let notes = [activated, note].compactMap { $0 }
                 toolResponse.actionNote = notes.isEmpty ? nil : notes.joined(separator: " ")
-            case .listed(let entries):
-                (toolResponse.menuPath, toolResponse.menuListing) = (menuPath, menuListing(entries))
-                let inBackground = options.pidForTraversal.map {
-                    NSRunningApplication(processIdentifier: $0)?.isActive != true
+            case .listed(let entries, let titles):
+                (toolResponse.menuPath, toolResponse.menuListing) = (titles, menuListing(entries))
+                let isActive = options.pidForTraversal.map {
+                    NSRunningApplication(processIdentifier: $0)?.isActive == true
                 }
-                if inBackground == true, entries.contains(where: { !$0.enabled }) {
-                    toolResponse.actionNote =
-                        "The app is in the background: an item marked disabled may only need the app in front. Pressing it by path activates the app when needed."
-                }
+                toolResponse.actionNote = menuListingNote(entries: entries, appIsActive: isActive ?? true)
             case nil: break
             }
 
@@ -2935,7 +2932,7 @@ func setupAndStartServer() async throws -> Server {
             // Without the permission macOS hands back an empty image: say so instead (never ask: that opens a dialog)
             let screenshotNote =
                 wantsScreenshot
-                ? screenRecordingNote(granted: CGPreflightScreenCaptureAccess(), app: hostAppName()) : nil
+                ? screenRecordingNote(granted: CGPreflightScreenCaptureAccess(), app: hostApp()) : nil
             if wantsScreenshot, screenshotNote == nil, let pid = screenshotPid {
                 screenshotPath = captureWindowScreenshot(
                     pid: pid, outputPath: screenshotFilepath, clickPoint: lastClickPoint,

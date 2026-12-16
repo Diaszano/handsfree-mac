@@ -478,7 +478,9 @@ def test_menu(client: MCPClient, pid: int) -> bool:
               f"a command disabled in the background activates the app, then gives the front back ({frontmost_app()})")
         check(" added" in result.raw or " modified" in result.raw, "the item took effect: the window changed")
         press_wrap()  # put the document back as it was
-        check(menu([top.upper()]).status == "success", "titles match ignoring case")
+        loose = menu([top.upper()])
+        check(loose.status == "success" and f"Menu: {top} (" in loose.raw,
+              "titles match ignoring case, and the summary spells them as the app does")
 
     # An app-level command stays enabled in the background: pressed without activating anything
     def checked_item():
@@ -531,7 +533,8 @@ def test_electron(client: MCPClient) -> bool:
         first, first_time = read()
         second, second_time = read()
         checks = [
-            (f"the first read has the window's content ({first} positioned elements in {first_time:.1f}s)", first >= 50),
+            (f"the first read has the window's content ({first} positioned elements in {first_time:.1f}s)",
+             first >= 50 and first_time < 3.5),
             (f"the second read does not wait again ({second} elements in {second_time:.1f}s)",
              second >= 50 and second_time < 2),
         ]

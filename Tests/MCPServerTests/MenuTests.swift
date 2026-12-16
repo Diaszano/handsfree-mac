@@ -62,6 +62,84 @@ struct MenuTests {
         #expect(!shouldActivateForMenu(appIsActive: false, error: .missing(wanted: "X", walked: [], available: [])))
     }
 
+    private struct Node {
+        var title: String
+        var enabled = true
+        var items: [Node]?
+    }
+
+    private func walk(_ path: [String], _ top: [Node]) throws -> (MenuWalk<Node>, [String]) {
+        try walkMenu(path, from: top, title: \.title, enabled: \.enabled, submenu: \.items)
+    }
+
+    private let bar = [
+        Node(
+            title: "Arquivo",
+            items: [
+                Node(title: "Salvar…"), Node(title: "Colar", enabled: false),
+                Node(title: "Recentes", items: [Node(title: "a.txt"), Node(title: "a.txt")]),
+                Node(title: "Exportar", enabled: false, items: [Node(title: "PDF…")]),
+                Node(title: "Importar", items: []),
+            ])
+    ]
+
+    @Test func test_walk_leafAndTitlesAsTheAppSpellsThem() throws {
+        let (target, walked) = try walk(["arquivo", "salvar"], bar)
+        guard case .item(let node) = target else {
+            Issue.record("expected an item")
+            return
+        }
+        #expect(node.title == "Salvar…" && walked == ["Arquivo", "Salvar…"])
+    }
+
+    @Test func test_walk_listsALevel() throws {
+        guard case .list(let top) = try walk([], bar).0, case .list(let items) = try walk(["Arquivo"], bar).0
+        else {
+            Issue.record("expected lists")
+            return
+        }
+        #expect(top.map(\.title) == ["Arquivo"] && items.count == 5)
+        // a disabled submenu and an empty one can be listed
+        guard case .list(let disabled) = try walk(["Arquivo", "Exportar"], bar).0,
+            case .list(let empty) = try walk(["Arquivo", "Importar"], bar).0
+        else {
+            Issue.record("expected lists")
+            return
+        }
+        #expect(disabled.count == 1 && empty.isEmpty)
+    }
+
+    @Test func test_walk_errorsBeforeAnyPress() {
+        #expect(throws: MenuError.disabled(path: ["Arquivo", "Colar"])) { try walk(["Arquivo", "Colar"], bar) }
+        // never through a disabled item
+        #expect(throws: MenuError.disabled(path: ["Arquivo", "Exportar"])) {
+            try walk(["Arquivo", "Exportar", "PDF…"], bar)
+        }
+        #expect(
+            throws: MenuError.ambiguous(
+                wanted: "a.txt", walked: ["Arquivo", "Recentes"], candidates: ["a.txt", "a.txt"])
+        ) {
+            try walk(["Arquivo", "Recentes", "a.txt"], bar)
+        }
+        #expect(throws: MenuError.noSubmenu(path: ["Arquivo", "Salvar…"], next: "X")) {
+            try walk(["Arquivo", "Salvar…", "X"], bar)
+        }
+        #expect(throws: MenuError.emptySubmenu(path: ["Arquivo", "Importar"])) {
+            try walk(["Arquivo", "Importar", "X"], bar)
+        }
+        #expect(throws: MenuError.missing(wanted: "X", walked: [], available: ["Arquivo"])) { try walk(["X"], bar) }
+    }
+
+    @Test func test_listingNote() {
+        let some = [MenuEntry(title: "A"), MenuEntry(title: "B", enabled: false)]
+        #expect(menuListingNote(entries: some, appIsActive: true) == nil)
+        #expect(menuListingNote(entries: some, appIsActive: false)?.hasPrefix("The app is in the background") == true)
+        #expect(menuListingNote(entries: [MenuEntry(title: "A")], appIsActive: false) == nil)
+        #expect(
+            menuListingNote(entries: [], appIsActive: true)
+                == "This menu has no items: some apps build a menu only when it opens on screen.")
+    }
+
     // Esc during the wait for the app to come forward: nothing may be pressed after it
     @MainActor @Test func test_runMenuRequest_stopsWhenCancelled() async {
         await #expect(throws: InputGuardCancelled.self) {
@@ -89,5 +167,9 @@ struct MenuTests {
         #expect(
             MenuError.notAccepted(path: ["A", "B"]).localizedDescription == "Menu item 'A > B' did not accept AXPress.")
         #expect(MenuError.noMenuBar(pid: 7).localizedDescription == "The application with PID 7 has no menu bar.")
+        #expect(
+            MenuError.notActivated(path: ["A", "B"]).localizedDescription
+                == "Menu item 'A > B' is disabled while the app is in the background, and the app could not be brought to the front."
+        )
     }
 }

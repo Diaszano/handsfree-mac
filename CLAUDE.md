@@ -43,7 +43,7 @@ MCP tool responses are saved as flat text files to a private per-user directory,
 - Each line ends with the element's id, `#e42`: pass it as `ref` to click, press_ax, set_value and set_selected instead of coordinates. It names the element itself, wherever it has moved. A ref lasts while the element keeps appearing in the app's reads; a stale one is an error that asks for a new read.
 - With `ref` or `element`, a click goes through the accessibility API when the element takes AXPress, without taking the user's focus or moving the pointer; the summary's `method:` line says `ax-press` or `synthetic-click`, and `synthetic: true` forces a mouse click. press_ax, set_value and set_selected never activate the app.
 - `handsfree_menu_and_traverse` presses a menu bar item by `path` (`["File", "Export As", "PDF…"]`) without opening the menu; a path that stops at a menu (or `[]`) lists its items. An app in the background disables its document commands: pressing one activates the app for that call.
-- The first read of an Electron app can take up to 3 s longer, once: the server asks the app for its full tree.
+- On the first read of an Electron app the server asks for its full tree; when that read comes back nearly empty it waits up to 3 s, once.
 - Diff lines use prefixes: `+` added, `-` removed, `~` modified. When more than 10 elements only moved, a diff gives their count instead of listing them.
 - Don't read entire files into context — use targeted grep searches
 - For diffs, the summary includes counts of added/removed/modified elements and up to 3 notable text changes
