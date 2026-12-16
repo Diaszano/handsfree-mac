@@ -399,10 +399,27 @@ def frontmost_app() -> str:
 def test_refresh(client: MCPClient, pid: int) -> bool:
     section("Test: refresh_traversal")
     front_before = frontmost_app()
+    target = subprocess.run(["lsappinfo", "info", "-only", "name", "-pid", str(pid)],
+                            capture_output=True, text=True).stdout.strip()
+    if target == front_before:
+        fail(f"Refresh target is already frontmost ({front_before}): the test cannot see a focus change")
+        return False
+    # Before and after alone would miss "activated, then restored": watch the front app during the call
+    seen, done = set(), threading.Event()
+
+    def watch():
+        while not done.is_set():
+            seen.add(frontmost_app())
+            time.sleep(0.05)
+
+    watcher = threading.Thread(target=watch, daemon=True)
+    watcher.start()
     result = client.call_tool("handsfree_refresh_traversal", {"pid": pid})
-    front_after = frontmost_app()
-    if front_after != front_before:
-        fail(f"Refresh stole focus: {front_before} -> {front_after}")
+    done.set()
+    watcher.join()
+    seen.add(frontmost_app())
+    if seen != {front_before}:
+        fail(f"Refresh touched focus: front app was {sorted(seen)} during the call, expected only {front_before}")
         return False
 
     if result.status != "success":
@@ -616,9 +633,9 @@ def test_browser(client: MCPClient) -> bool:
     time.sleep(2)
     pid = client.call_tool("handsfree_open_application_and_traverse", {"identifier": "Safari"}).pid
 
-    def line(label: str) -> Optional[dict]:
+    def line(label: str, role: str = "AXButton") -> Optional[dict]:
         for _ in range(5):  # the web content is briefly missing from the tree right after a page update
-            found = _first(_elements(client, pid), "AXButton", label)
+            found = _first(_elements(client, pid), role, label)
             if found:
                 return found
             time.sleep(0.4)
@@ -631,6 +648,13 @@ def test_browser(client: MCPClient) -> bool:
     window = _first(_elements(client, pid), "AXWindow")
     center = {"pid": pid, "x": window["x"] + window["width"] // 2, "y": window["y"] + window["height"] // 2}
     checks = []
+
+    box = line("ESTADO", "AXCheckBox")
+    toggled = client.call_tool("handsfree_click_and_traverse", {"pid": pid, **_box(box)}) if box else None
+    diff = open(toggled.file).read() if toggled and toggled.file else ""
+    checks.append(("ticking a checkbox shows as a state change in the diff",
+                   any(l.startswith("~") and "state: 'unchecked' -> 'checked'" in l for l in diff.splitlines())))
+    checks.append(("the summary lists the state change", "'unchecked' -> 'checked'" in (toggled.raw if toggled else "")))
 
     loader = line("CARREGAR")
     result = client.call_tool("handsfree_click_and_traverse", {"pid": pid, **_box(loader), "waitFor": "CARREGADO"})

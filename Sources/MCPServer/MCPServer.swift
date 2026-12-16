@@ -179,6 +179,49 @@ func runAction(_ action: PrimaryAction, options: ActionOptions) async -> ActionR
     return await withStderrSilenced { await performAction(action: action, optionsInput: options) }
 }
 
+/// What one tool call produced: the reads before and after, and how the action went.
+struct ActionOutcome: Sendable {
+    var openResult: AppOpenerResult?
+    var traversalPid: pid_t?
+    var traversalBefore: ResponseData?
+    var traversalAfter: ResponseData?
+    var primaryActionError: String?
+    var traversalBeforeError: String?
+    var traversalAfterError: String?
+}
+
+/// Reads the tree (when asked), runs the action through the SDK, reads again (when asked). The SDK only opens
+/// the app or posts the input: its own reads activate the app and keep no element references.
+@MainActor
+func runStep(_ action: PrimaryAction, options: ActionOptions, before: Bool, after: Bool) async -> ActionOutcome {
+    var outcome = ActionOutcome()
+    func read(_ pid: pid_t?) -> (ResponseData?, String?) {
+        guard let pid else { return (nil, "PID unavailable") }
+        do {
+            return (try traverseApp(pid: pid, onlyVisibleElements: options.onlyVisibleElements), nil)
+        } catch {
+            return (nil, error.localizedDescription)
+        }
+    }
+    if before { (outcome.traversalBefore, outcome.traversalBeforeError) = read(options.pidForTraversal) }
+    if case .traverseOnly = action {
+    } else {
+        var inputOptions = options
+        inputOptions.traverseBefore = false
+        inputOptions.traverseAfter = false
+        inputOptions.showDiff = false
+        let result = await runAction(action, options: inputOptions)
+        outcome.openResult = result.openResult
+        outcome.primaryActionError = result.primaryActionError
+    }
+    outcome.traversalPid = outcome.openResult?.pid ?? options.pidForTraversal
+    // A failed open has no app to read: its own error is the whole story
+    if after, outcome.traversalPid != nil || outcome.primaryActionError == nil {
+        (outcome.traversalAfter, outcome.traversalAfterError) = read(outcome.traversalPid)
+    }
+    return outcome
+}
+
 /// A key posted with modifier flags leaves them held in the HID event state, so later typing would arrive as
 /// shortcuts (text typed after Command+A becomes Command+<char>). An empty flagsChanged event releases them.
 func releaseModifiers() {
@@ -243,6 +286,7 @@ struct EnrichedElementData: Codable {
     var width: Double?
     var height: Double?
     var in_viewport: Bool?
+    var state: [String] = []
 }
 // swiftlint:enable identifier_name
 
@@ -269,6 +313,7 @@ struct DiffElementData: Codable {
     var y: Double?
     var width: Double?
     var height: Double?
+    var state: [String] = []
 }
 // swiftlint:enable identifier_name
 
@@ -315,46 +360,11 @@ struct ToolResponse: Codable {
 
 // --- Sheet Detection ---
 
-/// Check if the app has an AXSheet child (file dialogs, save sheets, etc.)
-/// and return its bounds for viewport scoping.
-func findSheetBounds(pid: pid_t) -> CGRect? {
-    let appElement = AXUIElementCreateApplication(pid)
-    AXUIElementSetMessagingTimeout(appElement, 5.0)
-
-    // Check all windows for AXSheet children
-    var windowsRef: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(appElement, "AXWindows" as CFString, &windowsRef) == .success,
-        let windows = windowsRef as? [AXUIElement]
-    else { return nil }
-
-    for window in windows {
-        AXUIElementSetMessagingTimeout(window, 5.0)
-        // Look for AXSheet role among children
-        var childCount: CFIndex = 0
-        guard AXUIElementGetAttributeValueCount(window, kAXChildrenAttribute as CFString, &childCount) == .success,
-            childCount > 0
-        else { continue }
-        let fetchCount = min(CFIndex(50), childCount)
-        var childrenRef: CFArray?
-        guard
-            AXUIElementCopyAttributeValues(window, kAXChildrenAttribute as CFString, 0, fetchCount, &childrenRef)
-                == .success,
-            let cfArray = childrenRef
-        else { continue }
-        let children = cfArray as [AnyObject]
-        for child in children {
-            let childElement = child as! AXUIElement
-            AXUIElementSetMessagingTimeout(childElement, 5.0)
-            var roleRef: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(childElement, kAXRoleAttribute as CFString, &roleRef) == .success,
-                let role = roleRef as? String
-            else { continue }
-            if role == "AXSheet" {
-                if let frame = getAXElementFrame(childElement) {
-                    fputs("log: findSheetBounds: found AXSheet at \(frame)\n", stderr)
-                    return frame
-                }
-            }
+/// Frame of the sheet (file dialog, save sheet) open in the app, for viewport scoping.
+func sheetBounds(in response: ResponseData?) -> CGRect? {
+    for element in response?.elements ?? [] where element.role.hasPrefix("AXSheet") {
+        if let x = element.x, let y = element.y, let width = element.width, let height = element.height {
+            return CGRect(x: x, y: y, width: width, height: height)
         }
     }
     return nil
@@ -644,7 +654,7 @@ func enrichResponseData(_ response: ResponseData, windowBounds: CGRect?, allWind
             role: element.role, text: element.text,
             x: element.x, y: element.y,
             width: element.width, height: element.height,
-            in_viewport: inViewport
+            in_viewport: inViewport, state: element.state
         )
     }
     return EnrichedResponseData(
@@ -763,8 +773,22 @@ struct TraversalChanges {
     var modified: [ElementChange] = []
 }
 
-/// Diff two traversals: elements match by role and position (within 5pt, nearest wins) or, when both
-/// lack a position, by equal text. Pure moves are not changes; only text changes become `modified`.
+/// True when the element sits more than `tolerance` points from where it was.
+func movedBeyond(_ tolerance: Double, _ before: ElementData, _ after: ElementData) -> Bool {
+    guard let bx = before.x, let by = before.y, let ax = after.x, let ay = after.y else { return false }
+    return (bx - ax) * (bx - ax) + (by - ay) * (by - ay) > tolerance * tolerance
+}
+
+/// "x:10 y:20 w:30 h:40", the dump's notation; empty without a full frame.
+func frameText(_ element: ElementData) -> String {
+    guard let x = element.x, let y = element.y, let w = element.width, let h = element.height else { return "" }
+    return "x:\(Int(x)) y:\(Int(y)) w:\(Int(w)) h:\(Int(h))"
+}
+
+/// Diff two traversals: elements match by id (the app still holds the same element), then by role and
+/// position (within 5pt, nearest wins) or, when both lack a position, by equal text: apps that rebuild their
+/// elements on every change give them new ids. A text or state change is `modified`, and so is a move of more
+/// than 5pt (only an id match can find one): the caller's coordinates for that element are stale.
 func diffTraversals(before: ResponseData, after: ResponseData) -> TraversalChanges {
     let tolerance = 5.0
     func cellKey(_ role: String, _ x: Double, _ y: Double) -> String {
@@ -782,8 +806,27 @@ func diffTraversals(before: ResponseData, after: ResponseData) -> TraversalChang
     }
     var matched = Set<Int>()
     var changes = TraversalChanges()
+    func pair(_ b: ElementData, with match: Int) {
+        matched.insert(match)
+        let a = after.elements[match]
+        if b.text != a.text || b.state != a.state || movedBeyond(tolerance, b, a) {
+            changes.modified.append(ElementChange(before: b, after: a))
+        }
+    }
 
+    var byId: [String: Int] = [:]
+    for (i, a) in after.elements.enumerated() { if let id = a.id { byId[id] = i } }
+    var unmatchedBefore: [ElementData] = []
     for b in before.elements {
+        // An element that gained or lost its place (a menu item when its menu opens) appeared or went away
+        if let id = b.id, let match = byId[id], (b.x == nil) == (after.elements[match].x == nil) {
+            pair(b, with: match)
+        } else {
+            unmatchedBefore.append(b)
+        }
+    }
+
+    for b in unmatchedBefore {
         var best: Int?
         if let bx = b.x, let by = b.y {
             var bestDistance = Double.greatestFiniteMagnitude
@@ -808,9 +851,7 @@ func diffTraversals(before: ResponseData, after: ResponseData) -> TraversalChang
             changes.removed.append(b)
             continue
         }
-        matched.insert(match)
-        let a = after.elements[match]
-        if b.text != a.text { changes.modified.append(ElementChange(before: b, after: a)) }
+        pair(b, with: match)
     }
     changes.added = after.elements.enumerated().filter { !matched.contains($0.offset) }.map(\.element)
     return changes
@@ -847,7 +888,7 @@ func newlyVisible(before: [EnrichedElementData], after: [EnrichedElementData]) -
 }
 
 func buildToolResponse(
-    _ result: ActionResult, hasDiff: Bool, onlyVisible: Bool = false, scrollDiff: Bool = false
+    _ result: ActionOutcome, hasDiff: Bool, onlyVisible: Bool = false, scrollDiff: Bool = false
 ) -> ToolResponse {
     var windowBounds =
         getWindowBoundsFromTraversal(result.traversalAfter)
@@ -870,11 +911,9 @@ func buildToolResponse(
 
     // Check for AXSheet (file dialogs, save sheets) — use sheet bounds for viewport
     var sheetDetected = false
-    if let pid = result.traversalPid ?? result.openResult?.pid {
-        if let sheetBounds = findSheetBounds(pid: pid) {
-            windowBounds = sheetBounds
-            sheetDetected = true
-        }
+    if let sheet = sheetBounds(in: result.traversalAfter ?? result.traversalBefore) {
+        windowBounds = sheet
+        sheetDetected = true
     }
 
     var response = ToolResponse()
@@ -893,7 +932,7 @@ func buildToolResponse(
             .map {
                 DiffElementData(
                     role: $0.role, text: $0.text, in_viewport: $0.in_viewport, x: $0.x, y: $0.y, width: $0.width,
-                    height: $0.height)
+                    height: $0.height, state: $0.state)
             }
         response.diff = EnrichedTraversalDiff(added: added, removed: [], modified: [])
     } else if hasDiff, let beforeTraversal = result.traversalBefore, let afterTraversal = result.traversalAfter {
@@ -914,7 +953,7 @@ func buildToolResponse(
                 let text = afterText.text(for: element)
                 return DiffElementData(
                     role: element.role, text: text, in_viewport: inViewport,
-                    x: element.x, y: element.y, width: element.width, height: element.height)
+                    x: element.x, y: element.y, width: element.width, height: element.height, state: element.state)
             }
             .filter { !isStructuralNoise($0.role, text: $0.text) }
 
@@ -924,7 +963,7 @@ func buildToolResponse(
                 let text = beforeText.text(for: element)
                 return DiffElementData(
                     role: element.role, text: text, in_viewport: nil,
-                    x: element.x, y: element.y, width: element.width, height: element.height)
+                    x: element.x, y: element.y, width: element.width, height: element.height, state: element.state)
             }
             .filter { !isStructuralNoise($0.role, text: $0.text) }
 
@@ -933,11 +972,26 @@ func buildToolResponse(
         for mod in rawDiff.modified {
             if isScrollBarNoise(mod.before.role) || isScrollBarNoise(mod.after.role) { continue }
 
-            let diffChanges = [
-                DiffAttributeChange(
-                    attributeName: "text", addedText: nil, removedText: nil,
-                    oldValue: mod.before.text, newValue: mod.after.text)
-            ]
+            var diffChanges: [DiffAttributeChange] = []
+            if mod.before.text != mod.after.text {
+                diffChanges.append(
+                    DiffAttributeChange(
+                        attributeName: "text", addedText: nil, removedText: nil,
+                        oldValue: mod.before.text, newValue: mod.after.text))
+            }
+            if mod.before.state != mod.after.state {
+                diffChanges.append(
+                    DiffAttributeChange(
+                        attributeName: "state", addedText: nil, removedText: nil,
+                        oldValue: mod.before.state.joined(separator: " "),
+                        newValue: mod.after.state.joined(separator: " ")))
+            }
+            if movedBeyond(5, mod.before, mod.after) {
+                diffChanges.append(
+                    DiffAttributeChange(
+                        attributeName: "frame", addedText: nil, removedText: nil,
+                        oldValue: frameText(mod.before), newValue: frameText(mod.after)))
+            }
 
             let beforeVP: Bool?
             if let x = mod.before.x, let y = mod.before.y, !allWindowBounds.isEmpty {
@@ -1003,7 +1057,9 @@ func searchTraversalStillValid(rawPoint: CGPoint, adjustedPoint: CGPoint, window
 
 /// Combine composed-mode results: before-state from the primary action, after-state from the
 /// final traversal, and the first error from the primary or any chained action.
-func mergeComposedResults(primary: ActionResult, additional: [ActionResult], final: ActionResult) -> ActionResult {
+func mergeComposedResults(primary: ActionOutcome, additional: [ActionOutcome], final: ActionOutcome)
+    -> ActionOutcome
+{
     var combined = primary
     combined.traversalAfter = final.traversalAfter
     combined.traversalAfterError = final.traversalAfterError
@@ -1199,19 +1255,24 @@ func buildCompactSummary(
     // Append notable text changes from diff (up to 3, truncated)
     if let diff = toolResponse.diff {
         var textChanges: [String] = []
+        var stateChanges: [String] = []
 
         for mod in diff.modified.prefix(5) {
-            for change in mod.changes {
-                if change.attributeName == "text" || change.attributeName == "AXValue" {
-                    let oldVal = truncate(change.oldValue ?? change.removedText ?? "", maxLen: 60)
-                    let newVal = truncate(change.newValue ?? change.addedText ?? "", maxLen: 60)
-                    if !oldVal.isEmpty || !newVal.isEmpty {
-                        textChanges.append("  '\(oldVal)' -> '\(newVal)'")
-                    }
+            // A move ("frame") is in the dump with its new coordinates; the summary lists what changed meaning
+            for change in mod.changes where change.attributeName != "frame" {
+                let oldVal = truncate(change.oldValue ?? change.removedText ?? "", maxLen: 60)
+                let newVal = truncate(change.newValue ?? change.addedText ?? "", maxLen: 60)
+                guard !oldVal.isEmpty || !newVal.isEmpty else { continue }
+                if change.attributeName == "state" {
+                    stateChanges.append("  state: '\(oldVal)' -> '\(newVal)'")
+                } else {
+                    textChanges.append("  '\(oldVal)' -> '\(newVal)'")
                 }
             }
             if textChanges.count >= 3 { break }
         }
+        // Text first: a focus that moved must not push a changed text out of the three lines
+        textChanges += stateChanges
 
         if !textChanges.isEmpty {
             lines.append("text_changes:")
@@ -1285,6 +1346,7 @@ protocol VisibleElement {
     var y: Double? { get }
     var width: Double? { get }
     var height: Double? { get }
+    var state: [String] { get }
 }
 // swiftlint:enable identifier_name
 extension EnrichedElementData: VisibleElement {}
@@ -1325,7 +1387,7 @@ func buildVisibleElementsSection<T: VisibleElement>(
         } else {
             pos = ""
         }
-        let line = "  [\(el.role)] \"\(truncatedText)\"\(pos)"
+        let line = (["  [\(el.role)] \"\(truncatedText)\"\(pos)"] + el.state).joined(separator: " ")
 
         if isInteractiveRole(el.role) {
             if interactive.count < interactiveCap {
@@ -1364,6 +1426,7 @@ func formatElementLine(_ el: VisibleElement, prefix: String = " ") -> String {
     if el.in_viewport == true {
         parts.append("visible")
     }
+    parts.append(contentsOf: el.state)
     return "\(prefix)\(parts.joined(separator: " "))"
 }
 
@@ -1844,7 +1907,7 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
 /// Client-neutral guidance sent to every MCP client in the initialize response.
 let serverInstructions = """
     Each call returns a short text summary:
-    - file: full accessibility dump (.txt), one element per line: [Role] "text" x:N y:N w:W h:H visible. Diff lines start with + added, - removed, ~ modified. Search it (e.g. grep) instead of opening it whole.
+    - file: full accessibility dump (.txt), one element per line: [Role] "text" x:N y:N w:W h:H visible [state]. State tokens appear only when not default: disabled, focused, selected, checked, unchecked, mixed, expanded, value:N. Diff lines start with + added, - removed, ~ modified. Search it (e.g. grep) instead of opening it whole.
     - content: the file inline, when it is short. Then there is no need to open the file.
     - visible_elements: on-screen elements with coordinates.
     - screenshot: PNG of the target window. Captured on open_application, on errors, or when you pass includeScreenshot: true. View it only when the summary is ambiguous or an action seemed to have no effect.
@@ -1966,18 +2029,8 @@ func setupAndStartServer() async throws -> Server {
             }
             options.pidForTraversal = pidForOptions
 
-            // Potentially allow overriding default options from params
-            options.traverseBefore =
-                try getOptionalBool(from: params.arguments, key: "traverseBefore") ?? options.traverseBefore
-            options.traverseAfter =
-                try getOptionalBool(from: params.arguments, key: "traverseAfter") ?? options.traverseAfter
-            options.showDiff = try getOptionalBool(from: params.arguments, key: "showDiff") ?? options.showDiff
             options.onlyVisibleElements =
                 try getOptionalBool(from: params.arguments, key: "onlyVisibleElements") ?? options.onlyVisibleElements
-            options.showAnimation =
-                try getOptionalBool(from: params.arguments, key: "showAnimation") ?? options.showAnimation
-            options.animationDuration =
-                try getOptionalDouble(from: params.arguments, key: "animationDuration") ?? options.animationDuration
             options.delayAfterAction =
                 try getOptionalDouble(from: params.arguments, key: "delayAfterAction") ?? options.delayAfterAction
 
@@ -2027,7 +2080,7 @@ func setupAndStartServer() async throws -> Server {
                         "log: click_and_traverse: searching for element '\(elementSearch)' (role: \(roleFilter ?? "any"))\n",
                         stderr)
                     let traversal: ResponseData = try await Task { @MainActor in
-                        return try traverseAccessibilityTree(
+                        return try traverseApp(
                             pid: reqPid, onlyVisibleElements: options.onlyVisibleElements)
                     }.value
                     searchTraversal = traversal
@@ -2238,11 +2291,10 @@ func setupAndStartServer() async throws -> Server {
             // --- Determine if this tool is disruptive (takes over input/focus) ---
             let isDisruptive = params.name != refreshTool.name
 
-            // --- Save frontmost app for every tool (the SDK's traversal activates the target app) ---
-            savedFrontmostApp = NSWorkspace.shared.frontmostApplication
-
-            // --- Save cursor and engage the input guard before disruptive actions ---
+            // --- Save focus and cursor, and engage the input guard, before disruptive actions ---
+            // A refresh only reads the tree, which activates nothing, so it has nothing to put back.
             if isDisruptive {
+                savedFrontmostApp = NSWorkspace.shared.frontmostApplication
                 let nsPos = NSEvent.mouseLocation
                 if let primaryScreen = NSScreen.screens.first {
                     savedCursorPos = CGPoint(x: nsPos.x, y: primaryScreen.frame.height - nsPos.y)
@@ -2313,7 +2365,7 @@ func setupAndStartServer() async throws -> Server {
             if let drag = dragRequest, let pid = pidForOptions {
                 let onlyVisible = options.onlyVisibleElements
                 searchTraversal = try await Task { @MainActor in
-                    try traverseAccessibilityTree(pid: pid, onlyVisibleElements: onlyVisible)
+                    try traverseApp(pid: pid, onlyVisibleElements: onlyVisible)
                 }.value
                 try InputGuard.shared.throwIfCancelled()
                 try await dragMouse(
@@ -2329,13 +2381,11 @@ func setupAndStartServer() async throws -> Server {
 
             // --- Execute the Action using MacosUseSDK ---
             if searchTraversal != nil { options.traverseBefore = false }
-            var actionResult: ActionResult
+            var actionResult: ActionOutcome
             if additionalActions.isEmpty {
                 // Normal single-action path
-                actionResult = await Task { @MainActor in
-                    fputs("log: handler(CallTool): executing performAction on MainActor via Task...\n", stderr)
-                    return await runAction(primaryAction, options: options)
-                }.value
+                actionResult = await runStep(
+                    primaryAction, options: options, before: options.traverseBefore, after: options.traverseAfter)
                 fputs("log: handler(CallTool): performAction task completed.\n", stderr)
                 if isDisruptive { try InputGuard.shared.throwIfCancelled() }
             } else {
@@ -2345,12 +2395,8 @@ func setupAndStartServer() async throws -> Server {
                     stderr)
 
                 // Step 1: Primary action with before traversal only (no after)
-                var primaryOpts = options
-                primaryOpts.traverseAfter = false
-                primaryOpts.showDiff = false
-                var primaryResult = await Task { @MainActor in
-                    return await runAction(primaryAction, options: primaryOpts)
-                }.value
+                var primaryResult = await runStep(
+                    primaryAction, options: options, before: options.traverseBefore, after: false)
                 if let error = primaryResult.primaryActionError {
                     primaryResult.primaryActionError = "primary action: \(error)"
                 }
@@ -2359,7 +2405,7 @@ func setupAndStartServer() async throws -> Server {
 
                 // Step 2: Additional actions (type, press) — no traversal, just input
                 let minOpts = composedStepOptions(from: options)
-                var additionalResults: [ActionResult] = []
+                var additionalResults: [ActionOutcome] = []
                 for additionalAction in additionalActions {
                     if primaryResult.primaryActionError != nil || additionalResults.last?.primaryActionError != nil {
                         break
@@ -2367,9 +2413,7 @@ func setupAndStartServer() async throws -> Server {
                     try? await Task.sleep(nanoseconds: 100_000_000)  // 100ms between actions
                     if isDisruptive { try InputGuard.shared.throwIfCancelled() }
                     additionalResults.append(
-                        await Task { @MainActor in
-                            return await runAction(.input(action: additionalAction), options: minOpts)
-                        }.value)
+                        await runStep(.input(action: additionalAction), options: minOpts, before: false, after: false))
                     if let error = additionalResults[additionalResults.count - 1].primaryActionError {
                         additionalResults[additionalResults.count - 1].primaryActionError =
                             "chained step \(additionalResults.count): \(error)"
@@ -2380,9 +2424,7 @@ func setupAndStartServer() async throws -> Server {
 
                 // Step 3: Final traversal to capture the after state
                 let finalOpts = composedFinalOptions(from: options)
-                let finalResult = await Task { @MainActor in
-                    return await performAction(action: .traverseOnly, optionsInput: finalOpts)
-                }.value
+                let finalResult = await runStep(.traverseOnly, options: finalOpts, before: false, after: true)
                 fputs("log: handler(CallTool): composed — final traversal done.\n", stderr)
 
                 // Composed mode keeps the primary before-traversal, so the diff is computed as in single actions
@@ -2408,7 +2450,7 @@ func setupAndStartServer() async throws -> Server {
                     text: waitFor, timeout: waitTimeout, shouldStop: { guarded && InputGuard.shared.wasCancelled }
                 ) {
                     try? await Task { @MainActor in
-                        try traverseAccessibilityTree(pid: waitPid, onlyVisibleElements: onlyVisible)
+                        try traverseApp(pid: waitPid, onlyVisibleElements: onlyVisible)
                     }.value
                 }
                 if let last = waited.last { actionResult.traversalAfter = last }
@@ -2456,7 +2498,7 @@ func setupAndStartServer() async throws -> Server {
                     // Traverse the new frontmost app
                     do {
                         let newTraversal: ResponseData = try await Task { @MainActor in
-                            return try traverseAccessibilityTree(pid: newPid)
+                            return try traverseApp(pid: newPid)
                         }.value
                         let newWindowBounds =
                             getWindowBoundsFromTraversal(newTraversal)

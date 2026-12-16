@@ -85,4 +85,75 @@ struct SummaryTests {
         #expect(!summary.contains("hint:"))
         #expect(!summary.contains("file_size:"))
     }
+
+    @Test func test_formatElementLine_stateAfterVisible() {
+        let e = EnrichedElementData(
+            role: "AXCheckBox", text: "Wi-Fi", x: 1, y: 2, width: 3, height: 4, in_viewport: true,
+            state: ["disabled", "checked"])
+        #expect(formatElementLine(e) == #" [AXCheckBox] "Wi-Fi" x:1 y:2 w:3 h:4 visible disabled checked"#)
+    }
+
+    @Test func test_formatElementLine_noStateIsUnchanged() {
+        let e = EnrichedElementData(role: "AXButton", text: "Open", x: 1, y: 2, width: 3, height: 4, in_viewport: true)
+        #expect(formatElementLine(e) == #" [AXButton] "Open" x:1 y:2 w:3 h:4 visible"#)
+    }
+
+    private func stateChangeResponse() -> ToolResponse {
+        var response = ToolResponse()
+        let box = DiffElementData(role: "AXCheckBox", text: "Wi-Fi")
+        response.diff = EnrichedTraversalDiff(
+            added: [], removed: [],
+            modified: [
+                DiffModifiedElement(
+                    before: box, after: box,
+                    changes: [
+                        DiffAttributeChange(
+                            attributeName: "state", addedText: nil, removedText: nil, oldValue: "unchecked",
+                            newValue: "checked")
+                    ])
+            ])
+        return response
+    }
+
+    @Test func test_flatText_showsStateChange() {
+        #expect(
+            buildFlatTextResponse(stateChangeResponse())
+                .contains(#"~ [AXCheckBox] "Wi-Fi" | state: 'unchecked' -> 'checked'"#))
+    }
+
+    @Test func test_summary_listsStateChange() {
+        let params = CallTool.Parameters(name: "handsfree_click_and_traverse", arguments: nil)
+        let summary = buildCompactSummary(
+            toolName: params.name, params: params, toolResponse: stateChangeResponse(), filepath: "/t/a.txt",
+            fileSize: 10)
+        #expect(summary.contains("text_changes:\n  state: 'unchecked' -> 'checked'"))
+    }
+
+    @Test func test_summary_stateChangeDoesNotPushOutTextChanges() {
+        var response = stateChangeResponse()
+        let state = response.diff!.modified[0]
+        let texts = (1...3).map { n in
+            DiffModifiedElement(
+                before: state.before, after: state.after,
+                changes: [
+                    DiffAttributeChange(
+                        attributeName: "text", addedText: nil, removedText: nil, oldValue: "old\(n)",
+                        newValue: "new\(n)")
+                ])
+        }
+        response.diff = EnrichedTraversalDiff(added: [], removed: [], modified: [state] + texts)
+        let params = CallTool.Parameters(name: "handsfree_click_and_traverse", arguments: nil)
+        let summary = buildCompactSummary(
+            toolName: params.name, params: params, toolResponse: response, filepath: "/t/a.txt", fileSize: 10)
+        #expect(summary.contains("text_changes:\n  'old1' -> 'new1'\n  'old2' -> 'new2'\n  'old3' -> 'new3'"))
+        #expect(!summary.contains("'unchecked' -> 'checked'"))
+    }
+
+    @Test func test_visibleElements_showState() {
+        let box = EnrichedElementData(
+            role: "AXCheckBox", text: "Wi-Fi", x: 1, y: 2, width: 3, height: 4, in_viewport: true, state: ["checked"])
+        #expect(
+            buildVisibleElementsSection(elements: [box], label: "visible_elements")
+                == ["visible_elements:", #"  [AXCheckBox] "Wi-Fi" (1,2 3×4) checked"#])
+    }
 }

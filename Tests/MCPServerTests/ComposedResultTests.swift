@@ -1,4 +1,3 @@
-import MacosUseSDK
 import Testing
 
 @testable import handsfree_mac
@@ -6,17 +5,17 @@ import Testing
 struct ComposedResultTests {
     @Test func test_merge_keepsPrimaryError() {
         let r = mergeComposedResults(
-            primary: ActionResult(primaryActionError: "click failed"),
-            additional: [ActionResult(primaryActionError: "type failed")],
-            final: ActionResult())
+            primary: ActionOutcome(primaryActionError: "click failed"),
+            additional: [ActionOutcome(primaryActionError: "type failed")],
+            final: ActionOutcome())
         #expect(r.primaryActionError == "click failed")
     }
 
     @Test func test_merge_surfacesAdditionalError() {
         let r = mergeComposedResults(
-            primary: ActionResult(),
-            additional: [ActionResult(), ActionResult(primaryActionError: "type failed")],
-            final: ActionResult(traversalAfterError: "t"))
+            primary: ActionOutcome(),
+            additional: [ActionOutcome(), ActionOutcome(primaryActionError: "type failed")],
+            final: ActionOutcome(traversalAfterError: "t"))
         #expect(r.primaryActionError == "type failed")
         #expect(r.traversalAfterError == "t")
     }
@@ -24,16 +23,16 @@ struct ComposedResultTests {
     @Test func test_merge_keepsBeforeTraversalFromPrimary() {
         let before = response([element(#"{"role":"AXButton","text":"Old"}"#)])
         let r = mergeComposedResults(
-            primary: ActionResult(traversalBefore: before), additional: [], final: ActionResult())
+            primary: ActionOutcome(traversalBefore: before), additional: [], final: ActionOutcome())
         #expect(r.traversalBefore?.elements.first?.text == "Old")
     }
 
     @Test func test_merge_takesAfterTraversalFromFinal() {
         let after = response([element(#"{"role":"AXButton","text":"Sent"}"#)])
         let r = mergeComposedResults(
-            primary: ActionResult(traversalPid: 42),
+            primary: ActionOutcome(traversalPid: 42),
             additional: [],
-            final: ActionResult(traversalAfter: after))
+            final: ActionOutcome(traversalAfter: after))
         #expect(r.traversalPid == 42)
         #expect(r.traversalAfter?.elements.first?.text == "Sent")
         #expect(r.primaryActionError == nil)

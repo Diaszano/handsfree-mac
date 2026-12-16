@@ -1,23 +1,20 @@
 import Foundation
-import MacosUseSDK
 import Testing
 
 @testable import handsfree_mac
 
-// Fixtures decode literal JSON, so a failure should crash the test.
-// swiftlint:disable force_try
-
-// SDK types have no public memberwise init, so tests build them from JSON.
+/// An element from literal JSON, the notation the fixtures were written in.
 func element(_ json: String) -> ElementData {
-    try! JSONDecoder().decode(ElementData.self, from: Data(json.utf8))
+    // swiftlint:disable:next force_try force_cast
+    let fields = try! JSONSerialization.jsonObject(with: Data(json.utf8)) as! [String: Any]
+    func number(_ key: String) -> Double? { (fields[key] as? NSNumber)?.doubleValue }
+    return ElementData(
+        role: fields["role"] as? String ?? "", text: fields["text"] as? String, x: number("x"), y: number("y"),
+        width: number("width"), height: number("height"))
 }
 
 func response(_ elements: [ElementData]) -> ResponseData {
-    let stats =
-        #"{"count":0,"excluded_count":0,"excluded_non_interactable":0,"excluded_no_text":0,"with_text_count":0,"without_text_count":0,"visible_elements_count":0,"truncated":false,"role_counts":{}}"#
-    let els = String(data: try! JSONEncoder().encode(elements), encoding: .utf8)!
-    let json = #"{"app_name":"T","elements":\#(els),"stats":\#(stats),"processing_time_seconds":"0"}"#
-    return try! JSONDecoder().decode(ResponseData.self, from: Data(json.utf8))
+    ResponseData(app_name: "T", elements: elements, stats: Statistics(), processing_time_seconds: "0")
 }
 
 struct ResponseFilteringTests {
@@ -38,23 +35,12 @@ struct ResponseFilteringTests {
         let ok = element(#"{"role":"AXButton","text":"OK","x":20,"y":20,"width":40,"height":20}"#)
         let movedBefore = element(#"{"role":"AXButton","text":"Move","x":0,"y":50,"width":40,"height":20}"#)
         let movedAfter = element(#"{"role":"AXButton","text":"Move","x":5,"y":50,"width":40,"height":20}"#)
-        let diffJSON = """
-            {"added":[\(enc(scrollBar)),\(enc(ok))],"removed":[],
-             "modified":[{"before":\(enc(movedBefore)),"after":\(enc(movedAfter)),
-               "changes":[{"attributeName":"x","oldValue":"0","newValue":"5"}]}]}
-            """
-        let diff = try JSONDecoder().decode(TraversalDiff.self, from: Data(diffJSON.utf8))
-        let result = ActionResult(
+        let result = ActionOutcome(
             traversalBefore: response([movedBefore]),
-            traversalAfter: response([scrollBar, ok, movedAfter]),
-            traversalDiff: diff)
+            traversalAfter: response([scrollBar, ok, movedAfter]))
         let toolResponse = buildToolResponse(result, hasDiff: true)
         #expect(toolResponse.diff?.added.map(\.text) == ["OK"])
         #expect(toolResponse.diff?.modified.isEmpty == true)
-    }
-
-    private func enc(_ e: ElementData) -> String {
-        String(data: try! JSONEncoder().encode(e), encoding: .utf8)!
     }
 
     @Test func test_onScreenOnly_keepsWindowContentAndMenus() {
@@ -77,5 +63,16 @@ struct ResponseFilteringTests {
         ]
         #expect(onScreenOnly(elements).count == 2)
     }
+
+    @Test func test_sheetBounds_fromTraversal() {
+        let sheet = ElementData(role: "AXSheet (sheet)", text: nil, x: 10, y: 20, width: 300, height: 200)
+        let button = ElementData(role: "AXButton", text: "OK", x: 15, y: 25, width: 50, height: 20)
+        #expect(sheetBounds(in: response([button, sheet])) == CGRect(x: 10, y: 20, width: 300, height: 200))
+        #expect(sheetBounds(in: response([button])) == nil)
+        #expect(sheetBounds(in: nil) == nil)
+    }
+
+    @Test func test_sheetBounds_ignoresSheetWithoutFrame() {
+        #expect(sheetBounds(in: response([ElementData(role: "AXSheet", text: nil, x: 10, y: 20)])) == nil)
+    }
 }
-// swiftlint:enable force_try
