@@ -381,6 +381,17 @@ func isPointInAnyWindow(_ point: CGPoint, windows: [CGRect]) -> Bool {
     return windows.contains { $0.contains(point) }
 }
 
+/// Error text for a scroll point outside every window of the app (the wheel event would land on another app
+/// and still report success); nil when it is inside one, or when the app exposes no window to judge by.
+func scrollPointError(_ point: CGPoint, windows: [CGRect]) -> String? {
+    guard !windows.isEmpty, !isPointInAnyWindow(point, windows: windows) else { return nil }
+    let list = windows.map {
+        "(\(Int($0.origin.x)),\(Int($0.origin.y)) \(Int($0.width))×\(Int($0.height)))"
+    }
+    return
+        "Scroll point (\(Int(point.x)),\(Int(point.y))) is outside every window of the app. Windows: \(list.joined(separator: ", "))"
+}
+
 /// Find the window (element + frame) whose frame contains the given point.
 /// Searches all AXWindows of the app; falls back to AXMainWindow if none matches.
 func getWindowContainingPoint(appElement: AXUIElement, point: CGPoint) -> (element: AXUIElement, bounds: CGRect)? {
@@ -1959,6 +1970,9 @@ func setupAndStartServer() async throws -> Server {
                     throw MCPError.invalidParams("Scroll delta out of Int32 range")
                 }
                 let scrollPoint = CGPoint(x: x, y: y)
+                if let message = scrollPointError(scrollPoint, windows: getAllWindowBoundsFromAPI(pid: reqPid)) {
+                    throw MCPError.invalidParams(message)
+                }
                 // CGEvent wheels are positive = up/left, the opposite of this tool's contract
                 primaryAction = .input(
                     action: .scroll(point: scrollPoint, deltaY: -dy, deltaX: -dx))

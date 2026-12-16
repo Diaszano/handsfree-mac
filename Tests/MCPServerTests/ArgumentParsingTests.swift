@@ -52,4 +52,13 @@ struct ArgumentParsingTests {
             role: "AXTextArea", text: "one\ntwo", x: 1, y: 2, width: 3, height: 4, in_viewport: true)
         #expect(formatElementLine(element) == #" [AXTextArea] "one\ntwo" x:1 y:2 w:3 h:4 visible"#)
     }
+
+    @Test func test_scrollPointError_onlyWhenOutsideEveryWindow() {
+        let windows = [CGRect(x: 0, y: 30, width: 1080, height: 960)]
+        #expect(scrollPointError(CGPoint(x: 540, y: 500), windows: windows) == nil)
+        #expect(scrollPointError(CGPoint(x: 540, y: 500), windows: []) == nil)
+        #expect(
+            scrollPointError(CGPoint(x: 549, y: -58), windows: windows)
+                == "Scroll point (549,-58) is outside every window of the app. Windows: (0,30 1080×960)")
+    }
 }
