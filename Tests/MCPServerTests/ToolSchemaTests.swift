@@ -11,7 +11,8 @@ struct ToolSchemaTests {
     @Test func test_tools_inOrder() {
         #expect(
             allTools.map(\.name) == [
-                "handsfree_open_application_and_traverse", "handsfree_list_apps", "handsfree_click_and_traverse",
+                "handsfree_open_application_and_traverse", "handsfree_list_apps", "handsfree_clipboard",
+                "handsfree_click_and_traverse",
                 "handsfree_type_and_traverse", "handsfree_press_key_and_traverse",
                 "handsfree_scroll_and_traverse", "handsfree_set_value_and_traverse",
                 "handsfree_press_ax_and_traverse", "handsfree_set_selected_and_traverse",
@@ -37,6 +38,12 @@ struct ToolSchemaTests {
         #expect(required(pressKeyTool) == ["pid", "keyName"])
         #expect(required(dragTool) == ["pid", "fromX", "fromY", "toX", "toY"])
         #expect(required(hoverTool) == ["pid", "x", "y"])
+    }
+
+    @Test func test_clipboardTool_schema() {
+        let properties = clipboardTool.inputSchema.objectValue?["properties"]?.objectValue
+        #expect(required(clipboardTool) == ["action"])
+        #expect(properties?["includeScreenshot"] == nil && properties?["text"] != nil)
     }
 
     @Test func test_menuTool_schema() {

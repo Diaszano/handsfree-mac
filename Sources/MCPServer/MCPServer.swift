@@ -2213,6 +2213,12 @@ func setupAndStartServer() async throws -> Server {
             return .init(content: [.text(text: list, annotations: nil, _meta: nil)], isError: false)
         }
 
+        // Touches no app either, and its text must reach nothing but the caller: no log, no dump file
+        if params.name == clipboardTool.name {
+            let result = await runClipboard(arguments: params.arguments)
+            return .init(content: [.text(text: result.text, annotations: nil, _meta: nil)], isError: result.isError)
+        }
+
         // Declared outside `do` so they're accessible in `catch InputGuardCancelled`
         var savedFrontmostApp: NSRunningApplication?
         var savedCursorPos: CGPoint?

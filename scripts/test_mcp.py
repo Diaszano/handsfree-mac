@@ -417,6 +417,29 @@ def watch_front(call):
     return result, seen
 
 
+def test_clipboard(client: MCPClient, pid: int) -> bool:
+    """Write then read the clipboard as text; puts the user's own text back afterwards (text only)."""
+    section("Test: clipboard")
+    saved = subprocess.run(["pbpaste"], capture_output=True).stdout
+    try:
+        text = f"handsfree-clipboard-{time.time()}\nsegunda linha"
+        written = client.call_tool("handsfree_clipboard", {"action": "write", "text": text})
+        pasted = subprocess.run(["pbpaste"], capture_output=True, text=True).stdout
+        read = client.call_tool("handsfree_clipboard", {"action": "read"})
+        bad = client.call_tool("handsfree_clipboard", {"action": "copy"})
+        checks = [
+            ("write replaces the clipboard", written.status == "success" and pasted == text),
+            ("read returns the text", read.raw.endswith("text:\n" + text) and f"characters: {len(text)}" in read.raw),
+            ("the response names no file", "file:" not in read.raw and "screenshot:" not in read.raw),
+            ("an unknown action is an error", "'action' must be 'read' or 'write'." in bad.raw),
+        ]
+        for label, condition in checks:
+            (ok if condition else fail)(label)
+        return all(condition for _, condition in checks)
+    finally:
+        subprocess.run(["pbcopy"], input=saved)
+
+
 def test_menu(client: MCPClient, pid: int) -> bool:
     """Menu by path on the app under test (TextEdit), found by shortcut so the system language does not matter."""
     section("Test: menu by path")
@@ -509,6 +532,12 @@ def test_menu(client: MCPClient, pid: int) -> bool:
     bad = client.call_tool("handsfree_menu_and_traverse", {"pid": pid, "path": "x"})
     check("'path' must be an array of strings." in bad.raw, "a path that is not a list is an error")
     return passed
+
+
+def test_window(client: MCPClient, pid: int) -> bool:
+    section("Test: window actions")
+    info("Not implemented yet")
+    return True
 
 
 def test_electron(client: MCPClient) -> bool:
@@ -1101,7 +1130,7 @@ def main():
     parser = argparse.ArgumentParser(description="MCP server test client")
     parser.add_argument("--test", choices=[
         "all", "tools", "open", "click", "refresh", "type", "press", "scroll", "cap", "visible",
-        "modifiers", "ax", "badmod", "paste", "apps", "menu", "drag", "hover", "browser", "electron",
+        "modifiers", "ax", "badmod", "paste", "apps", "menu", "clipboard", "window", "drag", "hover", "browser", "electron",
     ], default="all", help="'browser' opens Safari and is not part of 'all'")
     parser.add_argument("--app", default="TextEdit",
                         help="App to open for tests (default: TextEdit)")
@@ -1171,7 +1200,8 @@ def main():
 
         for name, test in (
             ("modifiers", test_modifiers), ("ax", test_ax_tools), ("badmod", test_invalid_modifier),
-            ("paste", test_paste), ("apps", test_list_apps), ("menu", test_menu),
+            ("paste", test_paste), ("apps", test_list_apps), ("menu", test_menu), ("clipboard", test_clipboard),
+            ("window", test_window),
             ("drag", test_drag), ("hover", test_hover),
         ):
             if args.test in ("all", name):

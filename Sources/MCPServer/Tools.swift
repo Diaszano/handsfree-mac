@@ -202,6 +202,21 @@ let setSelectedTool = Tool(
             required: ["pid"]))
 )
 
+let clipboardTool = Tool(
+    name: "handsfree_clipboard",
+    description:
+        "Reads or replaces the clipboard's text. `read` returns the text (at most 100000 characters); images and files are reported by type only, and content its source marked as confidential (password managers do) is not read. `write` replaces the clipboard with `text`: the previous content is gone. Touches no app and writes no file.",
+    inputSchema: schema(
+        [
+            "action": .object([
+                "type": .string("string"), "enum": .array([.string("read"), .string("write")]),
+                "description": .string("read or write."),
+            ]),
+            "text": property("string", "The text to put on the clipboard. Required for write; \"\" empties it."),
+        ],
+        required: ["action"])
+)
+
 let menuTool = Tool(
     name: "handsfree_menu_and_traverse",
     description:
@@ -251,7 +266,7 @@ let refreshTool = Tool(
 )
 
 let allTools = [
-    openAppTool, listAppsTool, clickTool, typeTool, pressKeyTool, scrollTool, setValueTool, pressAXTool,
+    openAppTool, listAppsTool, clipboardTool, clickTool, typeTool, pressKeyTool, scrollTool, setValueTool, pressAXTool,
     setSelectedTool,
     menuTool, dragTool, hoverTool, refreshTool,
 ]
