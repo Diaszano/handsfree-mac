@@ -1,3 +1,4 @@
+import Foundation
 import MCP
 import MacosUseSDK
 import Testing
@@ -171,5 +172,29 @@ struct MenuTests {
             MenuError.notActivated(path: ["A", "B"]).localizedDescription
                 == "Menu item 'A > B' is disabled while the app is in the background, and the app could not be brought to the front."
         )
+    }
+
+    // For a few seconds after an app leaves the front its menu is stale (measured in TextEdit: the old title
+    // and an old "enabled" for 1 to 2 s), and a press on a stale "enabled" item does nothing and says success
+    @Test func test_shouldActivate_whenTheAppJustLeftTheFront() {
+        #expect(shouldActivateForMenu(appIsActive: false, error: nil, isPress: true, recentlyInFront: true))
+        #expect(
+            shouldActivateForMenu(
+                appIsActive: false, error: .missing(wanted: "A", walked: [], available: []), isPress: false,
+                recentlyInFront: true))
+        // a listing is not worth the user's focus, and a settled background app is trusted
+        #expect(!shouldActivateForMenu(appIsActive: false, error: nil, isPress: false, recentlyInFront: true))
+        #expect(!shouldActivateForMenu(appIsActive: false, error: nil, isPress: true, recentlyInFront: false))
+        #expect(!shouldActivateForMenu(appIsActive: true, error: nil, isPress: true, recentlyInFront: true))
+    }
+
+    @Test func test_frontLog_remembersForAFewSeconds() {
+        let log = FrontLog()
+        let start = Date()
+        #expect(!log.wasRecentlyInFront(pid: 7, now: start))
+        log.note(pid: 7, at: start)
+        #expect(log.wasRecentlyInFront(pid: 7, now: start.addingTimeInterval(4)))
+        #expect(!log.wasRecentlyInFront(pid: 7, now: start.addingTimeInterval(6)))
+        #expect(!log.wasRecentlyInFront(pid: 8, now: start))
     }
 }

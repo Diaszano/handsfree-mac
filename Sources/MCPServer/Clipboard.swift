@@ -46,7 +46,9 @@ func runClipboard(arguments: [String: Value]?, pasteboard: NSPasteboard = .gener
             return ("status: error\nerror: 'write' needs 'text'.", true)
         }
         pasteboard.clearContents()
-        if !text.isEmpty { pasteboard.setString(text, forType: .string) }
+        if !text.isEmpty, !pasteboard.setString(text, forType: .string) {
+            return ("status: error\nerror: The clipboard did not accept the text; it is now empty.", true)
+        }
         return (
             "status: success\nsummary: Clipboard set (\(text.count) characters). The previous content was replaced.",
             false

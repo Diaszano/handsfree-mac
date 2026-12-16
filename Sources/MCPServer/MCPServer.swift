@@ -369,6 +369,7 @@ func releaseModifiers() {
 
 /// Bring the target app to the front so input lands in it; returns as soon as it is active.
 func activateApp(pid: pid_t) async {
+    FrontLog.shared.note(pid: pid)
     guard let runningApp = NSRunningApplication(processIdentifier: pid), !runningApp.isActive else { return }
     runningApp.activate(options: [])
     _ = await waitUntil(timeout: 0.5) { runningApp.isActive }

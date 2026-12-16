@@ -132,6 +132,13 @@ func afterClose(readError: String?, appIsRunning: Bool) -> (error: String?, note
     readError != nil && !appIsRunning ? (nil, "The app quit when its window closed.") : (readError, nil)
 }
 
+/// The note of a close-button press that went through. A button the app already destroyed is a window that
+/// did not close, not a stale ref of the caller's.
+func closeNote(_ press: PressOutcome, title: String) throws -> String? {
+    guard let note = try? clickAfterPress(press, ref: "", pid: 0) else { throw WindowError.notClosed(title: title) }
+    return note
+}
+
 private func windowAttribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
     var value: CFTypeRef?
     return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
@@ -199,11 +206,8 @@ func runWindowRequest(_ request: WindowRequest, options: ActionOptions) async th
         guard let button = windowAttribute(window, kAXCloseButtonAttribute),
             CFGetTypeID(button) == AXUIElementGetTypeID()
         else { throw WindowError.noCloseButton(title: title) }
-        // A button the app already destroyed is a window that would not close, not a stale ref of the caller's
         // swiftlint:disable:next force_cast
-        guard let pressNote = try? clickAfterPress(axPress(button as! AXUIElement), ref: "", pid: request.pid)
-        else { throw WindowError.notClosed(title: title) }
-        note = pressNote
+        note = try closeNote(axPress(button as! AXUIElement), title: title)
     case .raise:
         if windowAttribute(window, kAXMinimizedAttribute) as? Bool == true {
             try set(window, kAXMinimizedAttribute, kCFBooleanFalse, title: title, what: "being restored")

@@ -141,3 +141,17 @@ de resposta, não tira screenshot, não aceita as opções comuns. A resposta s�
   confirmando que o app da frente não muda; `raise` traz o TextEdit para a frente); clipboard com um
   `NSPasteboard` guardado e restaurado pelo teste, para não perder o que o usuário tinha copiado.
 - Documentação: `serverInstructions`, `README.md`, `llms.txt`, `CLAUDE.md`, testes de contrato e de schema.
+
+## Achados da implementação
+
+- **Fechar a última janela pode encerrar o app** (Calculadora): a leitura depois do `close` não tem o que
+  ler. Isso é sucesso, com a nota `The app quit when its window closed.`
+- **Menu de um app que acabou de sair da frente** (defeito da etapa 3A, achado pelos testes desta): o menu de
+  um app em segundo plano guarda o título e o "habilitado" de quando ele esteve na frente. Logo depois de o
+  servidor ativar o app e devolver a frente, um item de documento ainda lia "habilitado", e pressioná-lo não
+  fazia nada e respondia sucesso. Agora o servidor lembra por 5 s quais apps ele trouxe para a frente e, nesse
+  intervalo, ativa o app para pressionar. Limite: um app que o usuário deixou por conta própria não é
+  conhecido do servidor. O título defasado de um app há muito em segundo plano continua virando erro que
+  lista os títulos verdadeiros.
+- O AppleScript do TextEdit lista uma janela já fechada enquanto o app está em segundo plano; os testes
+  contam janelas pelo System Events.

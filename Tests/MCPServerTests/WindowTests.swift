@@ -72,6 +72,13 @@ struct WindowTests {
         #expect(fine.error == nil && fine.note == nil)
     }
 
+    // A close button the app already destroyed is a window that did not close, not a stale ref of the caller's
+    @Test func test_closeNote() throws {
+        #expect(try closeNote(.pressed, title: "T") == nil)
+        #expect(throws: WindowError.notClosed(title: "T")) { try closeNote(.stale, title: "T") }
+        #expect(throws: WindowError.notClosed(title: "T")) { try closeNote(.unsupported, title: "T") }
+    }
+
     @Test func test_summary() {
         let frame = CGRect(x: 349, y: 133, width: 560, height: 482)
         func summary(_ action: WindowAction, title: String = "T") -> String {

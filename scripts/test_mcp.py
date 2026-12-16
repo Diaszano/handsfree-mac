@@ -520,6 +520,9 @@ def test_menu(client: MCPClient, pid: int) -> bool:
 
     toggle = checked_item()  # TextEdit: View > Use Dark Background for Windows
     if toggle:
+        # The presses above brought the app to the front; for 5 s after that the server does not trust its
+        # background menu and would activate it again
+        time.sleep(5.5)
         before = frontmost_app()
         result, seen = watch_front(lambda: menu(toggle))
         check(result.status == "success" and "activated" not in result.raw and seen == {before},
