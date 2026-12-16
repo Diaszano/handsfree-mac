@@ -126,6 +126,12 @@ func windowFrameNote(asked: WindowRequest, got: CGRect?) -> String? {
     return nil
 }
 
+/// A close can end the app (Calculator quits with its last window): then the read after it has nothing to
+/// read, which is the close working, not the call failing.
+func afterClose(readError: String?, appIsRunning: Bool) -> (error: String?, note: String?) {
+    readError != nil && !appIsRunning ? (nil, "The app quit when its window closed.") : (readError, nil)
+}
+
 private func windowAttribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
     var value: CFTypeRef?
     return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
@@ -215,6 +221,11 @@ func runWindowRequest(_ request: WindowRequest, options: ActionOptions) async th
     try? await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
     let frame = currentFrame(window)
     (outcome.traversalAfter, outcome.traversalAfterError) = read()
+    if request.action == .close {
+        let running = NSRunningApplication(processIdentifier: request.pid).map { !$0.isTerminated } ?? false
+        let quit = afterClose(readError: outcome.traversalAfterError, appIsRunning: running)
+        (outcome.traversalAfterError, note) = (quit.error, quit.note ?? note)
+    }
     return (
         outcome,
         WindowOutcome(

@@ -62,6 +62,16 @@ struct WindowTests {
         #expect(WindowError.notClosed(title: "T").localizedDescription == #"Window "T" did not accept being closed."#)
     }
 
+    // Calculator quits with its last window: the read after the close has no app to read, and that is success
+    @Test func test_closeThatQuitsTheAppIsNotAnError() {
+        let quit = afterClose(readError: "No running application found with PID 7.", appIsRunning: false)
+        #expect(quit.error == nil && quit.note == "The app quit when its window closed.")
+        let failed = afterClose(readError: "The app did not answer.", appIsRunning: true)
+        #expect(failed.error == "The app did not answer." && failed.note == nil)
+        let fine = afterClose(readError: nil, appIsRunning: true)
+        #expect(fine.error == nil && fine.note == nil)
+    }
+
     @Test func test_summary() {
         let frame = CGRect(x: 349, y: 133, width: 560, height: 482)
         func summary(_ action: WindowAction, title: String = "T") -> String {

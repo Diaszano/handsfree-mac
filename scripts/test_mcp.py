@@ -420,6 +420,10 @@ def watch_front(call):
 def test_clipboard(client: MCPClient, pid: int) -> bool:
     """Write then read the clipboard as text; puts the user's own text back afterwards (text only)."""
     section("Test: clipboard")
+    held = subprocess.run(["osascript", "-e", "clipboard info"], capture_output=True, text=True).stdout
+    if any(kind in held for kind in ("picture", "furl", "PNG", "TIFF", "JPEG", "PDF", "alias")):
+        info("Skipped: the clipboard holds an image or a file, which this test could not put back")
+        return True
     saved = subprocess.run(["pbpaste"], capture_output=True).stdout
     try:
         text = f"handsfree-clipboard-{time.time()}\nsegunda linha"
@@ -496,7 +500,7 @@ def test_menu(client: MCPClient, pid: int) -> bool:
     else:
         top, title = found
         check(result.status == "success" and f"Menu: {top} > {title}." in result.raw,
-              f"pressing '{top} > {title}' succeeds ({result.raw.split('summary:')[-1][:80].strip()!r})")
+              f"pressing '{top} > {title}' succeeds ({result.raw.split('summary:')[-1][-220:].strip()!r})")
         check("the app was activated for this call" in result.raw and frontmost_app() == before,
               f"a command disabled in the background activates the app, then gives the front back ({frontmost_app()})")
         check(" added" in result.raw or " modified" in result.raw, "the item took effect: the window changed")
@@ -564,6 +568,26 @@ def test_window(client: MCPClient, pid: int) -> bool:
     menu_bar = next(e for e in _elements(client, pid) if e["role"].startswith("AXMenuBarItem") and "ref" in e)
     outside = act("minimize", ref=menu_bar["ref"])
     still_front = _frontmost()
+    # close, on a second, empty document: also the one case here with two windows to tell apart by title.
+    # Windows are counted through System Events: TextEdit's own AppleScript list keeps a closed window while
+    # the app is in the background (measured: System Events and the window server drop it at once).
+    def names() -> list:
+        out = subprocess.run(["osascript", "-e", 'tell application "TextEdit" to get name of windows'],
+                             capture_output=True, text=True).stdout.strip()
+        return [n for n in out.split(", ") if n]
+
+    def count() -> str:
+        script = 'tell application "System Events" to get count of windows of process "TextEdit"'
+        return subprocess.run(["osascript", "-e", script], capture_output=True, text=True).stdout.strip()
+
+    before_count, before_names = count(), names()
+    subprocess.run(["osascript", "-e", 'tell application "TextEdit" to make new document'], check=True)
+    time.sleep(0.8)
+    new_names = [n for n in names() if n not in before_names]
+    closed = act("close", title=new_names[0]) if len(new_names) == 1 else None
+    after_close = count()
+    removed = closed.load_full_text() if closed is not None else []
+    front_after_close = _frontmost()
     raised = act("raise")
     front_after_raise = _frontmost()
     # Later tests, and the next run's refresh test, need the app in the background again
@@ -581,6 +605,11 @@ def test_window(client: MCPClient, pid: int) -> bool:
         ("an unknown action is an error", "'action' must be one of" in bad.raw),
         ("a ref outside every window is an error", "is not inside a window." in outside.raw),
         (f"none of that changed the front app ({front!r} -> {still_front!r})", front == still_front and front != ""),
+        (f"close by title closes that window only ({new_names}; windows {before_count} -> {after_close})",
+         closed is not None and ": closed." in closed.raw and after_close == before_count
+         and front_after_close == front),
+        ("the diff shows the window going away",
+         any(e["prefix"] == "-" and e["role"].startswith("AXWindow") for e in removed)),
         (f"raise brings the app to the front (front is {front_after_raise!r})",
          ": raised." in raised.raw and front_after_raise != front),
     ]
