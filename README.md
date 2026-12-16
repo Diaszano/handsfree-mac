@@ -131,18 +131,20 @@ Every tool returns a compact summary with the path to a text dump of the accessi
 | `handsfree_set_value_and_traverse` | Writes `value` straight into the AX element named by `ref` or under `x`/`y` (`kAXValueAttribute`), bypassing the input event tap. For fields where typing fails. |
 | `handsfree_press_ax_and_traverse` | Performs `kAXPressAction` on the element named by `ref` or under `x`/`y`, without activating the app. For buttons that drop synthetic clicks (Catalyst, sandboxed apps). |
 | `handsfree_menu_and_traverse` | Presses a menu bar item by `path`, e.g. `["File", "Export As", "PDF…"]`, through accessibility, without opening the menu on screen. A path that stops at a menu or submenu (or `[]`) lists its items with shortcuts. The app is activated only when the item is disabled while it sits in the background. The Apple menu is out of reach. |
+| `handsfree_window_and_traverse` | Acts on one window through accessibility with `action`: `raise`, `move` (`x`, `y`), `resize` (`width`, `height`), `minimize`, `restore` or `close`. The window is named by `ref` (any element inside it) or `title`; without either, the app's main window. Only `raise` brings the app to the front. |
+| `handsfree_clipboard` | Reads the clipboard's text (`action: "read"`) or replaces it (`action: "write"`, `text`). Images and files are reported by type only; content marked as confidential by its source (password managers) is not read. Touches no app and writes no file. |
 | `handsfree_set_selected_and_traverse` | Sets `kAXSelectedAttribute` on the element named by `ref` or under `x`/`y` (`selected`, default `true`). For table rows and sidebar entries. |
 | `handsfree_drag_and_traverse` | Drags with the left button from `fromX`/`fromY` to `toX`/`toY` over `duration` seconds (default 0.5). |
 | `handsfree_hover_and_traverse` | Moves the pointer over `x`/`y` without clicking, to reveal tooltips and hover menus. |
 | `handsfree_refresh_traversal` | Only traverses the tree of the app identified by `pid`, with no action. |
 
-All tools except `handsfree_open_application_and_traverse` and `handsfree_list_apps` take the target `pid`.
+All tools except `handsfree_open_application_and_traverse`, `handsfree_list_apps` and `handsfree_clipboard` take the target `pid`.
 
 For element-based clicks, `requireUniqueMatch: true` rejects multiple matches, including matches outside the visible area. The error lists candidates in ranking order with their roles and coordinates. Choose one from that list and retry with coordinates, for example `{"pid": 123, "x": 100, "y": 200, "width": 80, "height": 30}`. This option cannot be used with coordinate clicks. When omitted, the existing ranking chooses the first match.
 
 If the action completed but saving the tree fails, the response has `isError: true` and a `file_error` describing the action result and write failure. It omits the unavailable file path, size and grep hint; do not repeat the action without checking its result.
 
-**Common optional parameters** (accepted by every tool except `handsfree_list_apps`):
+**Common optional parameters** (accepted by every tool except `handsfree_list_apps` and `handsfree_clipboard`):
 
 - `includeScreenshot` (boolean): save a PNG of the target window. By default it is only saved by `handsfree_open_application_and_traverse` and when the call fails; pass `true` to always save one, `false` to never.
 - `onlyVisibleElements` (boolean): keep only elements inside the app's windows, plus menus (smaller dump, same speed).

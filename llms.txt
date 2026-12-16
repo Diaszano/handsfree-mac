@@ -16,7 +16,7 @@ AI coding assistants (Claude Code, Cursor, VS Code with Copilot) that need to in
 
 ## Available MCP Tools
 
-The server exposes thirteen tools. Every tool returns a compact text summary containing a file path to the full accessibility tree dump (.txt) and a screenshot (.png). Callers should use Grep/Read on those files to find specific elements.
+The server exposes fifteen tools. Every tool except `handsfree_list_apps` and `handsfree_clipboard` (which answer inline) returns a compact text summary containing a file path to the full accessibility tree dump (.txt) and a screenshot (.png). Callers should use Grep/Read on those files to find specific elements.
 
 ### 1. handsfree_open_application_and_traverse
 
@@ -100,11 +100,29 @@ Presses a menu bar item by its path of titles through accessibility, without ope
 - `pid` (number, required): Process ID of the target application
 - `path` (array of strings, required): Menu titles from the menu bar down; `[]` lists the menu bar
 
-### 10. handsfree_list_apps
+### 10. handsfree_window_and_traverse
+
+Acts on one window through accessibility. Only `raise` brings the app to the front; the other actions leave the user's focus alone. The summary gives the position or size the app actually applied, with a note when the app did not obey in full.
+
+- `pid` (number, required): Process ID of the target application
+- `action` (string, required): `raise`, `move`, `resize`, `minimize`, `restore` or `close`
+- `ref` (string, optional): id of the window's line in the dump, or of any element inside the window
+- `title` (string, optional): the window's title; never matched by substring. Without `ref` or `title`, the app's main window
+- `x`, `y` (number, required for `move`): the new top-left corner
+- `width`, `height` (number, required for `resize`): the new size
+
+### 11. handsfree_clipboard
+
+Reads or replaces the clipboard's text. Touches no app, writes no file and takes none of the common parameters. Images and files are reported by type only. Content its source marked as confidential (password managers do) is not read. A write discards the previous content.
+
+- `action` (string, required): `read` or `write`
+- `text` (string, required for `write`): the text to put on the clipboard; `""` empties it
+
+### 12. handsfree_list_apps
 
 Lists running apps (those with a Dock icon) with their PIDs, bundle IDs and windows, one line per app and per window. Activates nothing and takes no parameters; use it to get a PID without bringing the app to the front.
 
-### 11. handsfree_drag_and_traverse
+### 13. handsfree_drag_and_traverse
 
 Drags with the left mouse button: reorder items, resize, move sliders, drop files.
 
@@ -113,14 +131,14 @@ Drags with the left mouse button: reorder items, resize, move sliders, drop file
 - `toX`, `toY` (number, required): Where the drag ends
 - `duration` (number, optional): Seconds the drag takes (default 0.5, between 0.1 and 5)
 
-### 12. handsfree_hover_and_traverse
+### 14. handsfree_hover_and_traverse
 
 Moves the pointer over a point without clicking, to reveal tooltips and hover menus. Raise `delayAfterAction` for slow tooltips.
 
 - `pid` (number, required): Process ID of the target application
 - `x`, `y` (number, required): Top-left of the element; with `width` and `height` the pointer rests on its center
 
-### 13. handsfree_refresh_traversal
+### 15. handsfree_refresh_traversal
 
 Reads the current accessibility tree without performing any action. Useful for checking UI state.
 

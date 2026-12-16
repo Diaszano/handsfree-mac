@@ -213,19 +213,46 @@ func menuListingNote(entries: [MenuEntry], appIsActive: Bool) -> String? {
 
 /// True when the path only fails for being disabled while the app is in the background: an inactive app has no
 /// key window, so AppKit disables its document commands (27 of TextEdit's 46 items) and a press does nothing.
-func shouldActivateForMenu(appIsActive: Bool, error: MenuError?) -> Bool {
-    if case .disabled = error { return !appIsActive }
-    return false
+func shouldActivateForMenu(
+    appIsActive: Bool, error: MenuError?, isPress: Bool = false, recentlyInFront: Bool = false
+) -> Bool {
+    guard !appIsActive else { return false }
+    if case .disabled = error { return true }
+    // An app that just left the front has a stale menu for a moment (old titles, old "enabled"): a press there
+    // can miss the item or do nothing and report success, so it is not trusted
+    guard recentlyInFront else { return false }
+    if case .missing = error { return true }
+    return error == nil && isPress
+}
+
+/// When this server last brought each app to the front. For a few seconds after an app goes back to the
+/// background its menu is stale (measured in TextEdit: 1 to 2 s).
+/// shortcut: an app the user left by hand is not known here, add an NSWorkspace deactivation observer if
+/// presses right after the user switches apps show up as doing nothing.
+final class FrontLog: @unchecked Sendable {
+    static let shared = FrontLog()
+    private var times: [pid_t: Date] = [:]
+    private let lock = NSLock()
+
+    func note(pid: pid_t, at time: Date = Date()) {
+        lock.withLock { times[pid] = time }
+    }
+
+    func wasRecentlyInFront(pid: pid_t, now: Date = Date()) -> Bool {
+        lock.withLock { times[pid].map { now.timeIntervalSince($0) < 5 } ?? false }
+    }
 }
 
 @MainActor
 func menuNeedsActivation(pid: pid_t, path: [String]) -> Bool {
+    let isActive = NSRunningApplication(processIdentifier: pid)?.isActive ?? false
+    let recent = FrontLog.shared.wasRecentlyInFront(pid: pid)
     do {
-        _ = try resolveMenu(pid: pid, path: path)
-        return false
+        var isPress = false
+        if case .item = try resolveMenu(pid: pid, path: path).0 { isPress = true }
+        return shouldActivateForMenu(appIsActive: isActive, error: nil, isPress: isPress, recentlyInFront: recent)
     } catch {
-        return shouldActivateForMenu(
-            appIsActive: NSRunningApplication(processIdentifier: pid)?.isActive ?? false, error: error as? MenuError)
+        return shouldActivateForMenu(appIsActive: isActive, error: error as? MenuError, recentlyInFront: recent)
     }
 }
 
@@ -240,6 +267,8 @@ func runMenuRequest(
     var outcome = ActionOutcome(traversalPid: pid)
     // The app re-enables its commands a moment after coming to the front
     let deadline = Date().addingTimeInterval(justActivated ? 2 : 0)
+    // A title can stay stale a moment longer than the activation: a short second look, not the full wait
+    let titleDeadline = Date().addingTimeInterval(justActivated ? 0.5 : 0)
     var resolved: (MenuWalk<AXUIElement>, [String])?
     while resolved == nil {
         if isCancelled() { throw InputGuardCancelled() }
@@ -251,6 +280,9 @@ func runMenuRequest(
                 throw MenuError.notActivated(path: walked)
             }
             guard Date() < deadline else { throw MenuError.disabled(path: walked) }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        } catch let error as MenuError where justActivated && Date() < titleDeadline {
+            guard case .missing = error else { throw error }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
     }

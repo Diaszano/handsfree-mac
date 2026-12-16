@@ -369,6 +369,7 @@ func releaseModifiers() {
 
 /// Bring the target app to the front so input lands in it; returns as soon as it is active.
 func activateApp(pid: pid_t) async {
+    FrontLog.shared.note(pid: pid)
     guard let runningApp = NSRunningApplication(processIdentifier: pid), !runningApp.isActive else { return }
     runningApp.activate(options: [])
     _ = await waitUntil(timeout: 0.5) { runningApp.isActive }
@@ -501,6 +502,9 @@ struct ToolResponse: Codable {
     // The menu tool: the path as the app titles it, and the items of a level when it listed instead of pressing
     var menuPath: [String]?
     var menuListing: String?
+
+    // The window tool: what was done to which window
+    var windowSummary: String?
 
     // Elements whose only change is their position, when there are too many to list (see `maxListedMoves`)
     var movedCount: Int?
@@ -1420,6 +1424,9 @@ func buildCompactSummary(
         let target = (params.arguments?["ref"]?.stringValue).map { "#\(normalizeRef($0))" } ?? "element at (\(x),\(y))"
         summaryLine = "AX pressed \(target). \(diffSummary)"
 
+    case "handsfree_window_and_traverse":
+        summaryLine = "\(toolResponse.windowSummary ?? "Window action done.") \(buildDiffSummary(toolResponse.diff))"
+
     case "handsfree_menu_and_traverse":
         let path = toolResponse.menuPath ?? []
         if let listing = toolResponse.menuListing {
@@ -2161,6 +2168,10 @@ let serverInstructions = """
 
     Menus: handsfree_menu_and_traverse presses a menu bar item by `path`, e.g. ["File", "Export As", "PDF…"], without opening the menu on screen. A path that stops at a menu or submenu (or [] for the menu bar) lists its items with shortcuts instead. Titles are the app's own, in its language; a wrong one is an error that lists the available ones. An app in the background disables its document commands and may show stale titles: pressing such an item activates the app for that call, then gives the focus back.
 
+    Windows: handsfree_window_and_traverse acts on one window with `action`: raise, move (x, y), resize (width, height), minimize, restore or close. Target it with `ref` (any element of the window) or `title`; without either, the app's main window. Only raise brings the app to the front. The summary gives the position or size the app actually applied.
+
+    Clipboard: handsfree_clipboard reads the clipboard's text (action: "read") or replaces it (action: "write", text). Read it only when the task needs what the user copied. Content its source marked as confidential, as password managers do, is not read. A write discards what the user had copied.
+
     A click by `ref` or `element` goes through the accessibility API when the element takes AXPress, without taking the user's focus; the summary's `method:` line says ax-press or synthetic-click. If ax-press changed nothing, repeat with synthetic: true.
     """
 
@@ -2211,6 +2222,12 @@ func setupAndStartServer() async throws -> Server {
         if params.name == listAppsTool.name {
             let list = await MainActor.run { formatAppList(collectApps()) }
             return .init(content: [.text(text: list, annotations: nil, _meta: nil)], isError: false)
+        }
+
+        // Touches no app either, and its text must reach nothing but the caller: no log, no dump file
+        if params.name == clipboardTool.name {
+            let result = await runClipboard(arguments: params.arguments)
+            return .init(content: [.text(text: result.text, annotations: nil, _meta: nil)], isError: result.isError)
         }
 
         // Declared outside `do` so they're accessible in `catch InputGuardCancelled`
@@ -2305,6 +2322,8 @@ func setupAndStartServer() async throws -> Server {
             var menuPath: [String]?
             var menuResult: MenuResult?
             var menuActivates = false  // the item is disabled until the app is in front
+            var windowRequest: WindowRequest?
+            var windowOutcome: WindowOutcome?
 
             // A click on a named element: whether AXPress already did it, and what the summary says about it
             var axPressed = false
@@ -2584,6 +2603,16 @@ func setupAndStartServer() async throws -> Server {
                 options.pidForTraversal = reqPid
                 hasDiff = true
 
+            case windowTool.name:
+                guard let reqPid = pidForOptions else {
+                    throw MCPError.invalidParams("Missing required 'pid' for window tool")
+                }
+                windowRequest = try parseWindowRequest(from: params.arguments, pid: reqPid)
+                primaryAction = .traverseOnly
+                options.pidForTraversal = reqPid
+                options.traverseBefore = true
+                hasDiff = true
+
             case menuTool.name:
                 guard let reqPid = pidForOptions else {
                     throw MCPError.invalidParams("Missing required 'pid' for menu tool")
@@ -2614,7 +2643,7 @@ func setupAndStartServer() async throws -> Server {
             // An accessibility-only action posts no input: like a read, it leaves the user's focus alone
             let isDisruptive = takesOverInput(
                 isRefresh: params.name == refreshTool.name,
-                accessibilityOnly: axRequest != nil || (menuPath != nil && !menuActivates),
+                accessibilityOnly: axRequest != nil || windowRequest != nil || (menuPath != nil && !menuActivates),
                 pressed: axPressed,
                 chained: !additionalActions.isEmpty)
 
@@ -2715,6 +2744,16 @@ func setupAndStartServer() async throws -> Server {
             if let axRequest {
                 do {
                     actionResult = try await runAXRequest(axRequest, options: options)
+                } catch let error as RefError {
+                    throw MCPError.invalidParams(error.localizedDescription)
+                }
+            } else if let windowRequest {
+                do {
+                    let result: WindowOutcome
+                    (actionResult, result) = try await runWindowRequest(windowRequest, options: options)
+                    windowOutcome = result
+                } catch let error as WindowError {
+                    throw MCPError.invalidParams(error.localizedDescription)
                 } catch let error as RefError {
                     throw MCPError.invalidParams(error.localizedDescription)
                 }
@@ -2837,6 +2876,10 @@ func setupAndStartServer() async throws -> Server {
             toolResponse.method = clickMethod
             toolResponse.actionTarget = clickTarget
             toolResponse.actionNote = clickNote
+            if let windowOutcome {
+                toolResponse.windowSummary = windowSummary(windowOutcome)
+                toolResponse.actionNote = windowOutcome.note
+            }
             switch menuResult {
             case .pressed(let note, let titles):
                 let activated =

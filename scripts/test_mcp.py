@@ -417,6 +417,33 @@ def watch_front(call):
     return result, seen
 
 
+def test_clipboard(client: MCPClient, pid: int) -> bool:
+    """Write then read the clipboard as text; puts the user's own text back afterwards (text only)."""
+    section("Test: clipboard")
+    held = subprocess.run(["osascript", "-e", "clipboard info"], capture_output=True, text=True).stdout
+    if any(kind in held for kind in ("picture", "furl", "PNG", "TIFF", "JPEG", "PDF", "alias")):
+        info("Skipped: the clipboard holds an image or a file, which this test could not put back")
+        return True
+    saved = subprocess.run(["pbpaste"], capture_output=True).stdout
+    try:
+        text = f"handsfree-clipboard-{time.time()}\nsegunda linha"
+        written = client.call_tool("handsfree_clipboard", {"action": "write", "text": text})
+        pasted = subprocess.run(["pbpaste"], capture_output=True, text=True).stdout
+        read = client.call_tool("handsfree_clipboard", {"action": "read"})
+        bad = client.call_tool("handsfree_clipboard", {"action": "copy"})
+        checks = [
+            ("write replaces the clipboard", written.status == "success" and pasted == text),
+            ("read returns the text", read.raw.endswith("text:\n" + text) and f"characters: {len(text)}" in read.raw),
+            ("the response names no file", "file:" not in read.raw and "screenshot:" not in read.raw),
+            ("an unknown action is an error", "'action' must be 'read' or 'write'." in bad.raw),
+        ]
+        for label, condition in checks:
+            (ok if condition else fail)(label)
+        return all(condition for _, condition in checks)
+    finally:
+        subprocess.run(["pbcopy"], input=saved)
+
+
 def test_menu(client: MCPClient, pid: int) -> bool:
     """Menu by path on the app under test (TextEdit), found by shortcut so the system language does not matter."""
     section("Test: menu by path")
@@ -473,7 +500,7 @@ def test_menu(client: MCPClient, pid: int) -> bool:
     else:
         top, title = found
         check(result.status == "success" and f"Menu: {top} > {title}." in result.raw,
-              f"pressing '{top} > {title}' succeeds ({result.raw.split('summary:')[-1][:80].strip()!r})")
+              f"pressing '{top} > {title}' succeeds ({result.raw.split('summary:')[-1][-220:].strip()!r})")
         check("the app was activated for this call" in result.raw and frontmost_app() == before,
               f"a command disabled in the background activates the app, then gives the front back ({frontmost_app()})")
         check(" added" in result.raw or " modified" in result.raw, "the item took effect: the window changed")
@@ -493,6 +520,9 @@ def test_menu(client: MCPClient, pid: int) -> bool:
 
     toggle = checked_item()  # TextEdit: View > Use Dark Background for Windows
     if toggle:
+        # The presses above brought the app to the front; for 5 s after that the server does not trust its
+        # background menu and would activate it again
+        time.sleep(5.5)
         before = frontmost_app()
         result, seen = watch_front(lambda: menu(toggle))
         check(result.status == "success" and "activated" not in result.raw and seen == {before},
@@ -509,6 +539,86 @@ def test_menu(client: MCPClient, pid: int) -> bool:
     bad = client.call_tool("handsfree_menu_and_traverse", {"pid": pid, "path": "x"})
     check("'path' must be an array of strings." in bad.raw, "a path that is not a list is an error")
     return passed
+
+
+def test_window(client: MCPClient, pid: int) -> bool:
+    """Moves, resizes, minimizes and restores the window with another app in front, then raises it."""
+    section("Test: window actions")
+
+    def window() -> dict:
+        return _first(_elements(client, pid), "AXWindow")
+
+    def act(action: str, **extra):
+        return client.call_tool("handsfree_window_and_traverse", {"pid": pid, "action": action, **extra})
+
+    subprocess.run(["osascript", "-e", 'tell application "Finder" to activate'], check=True)
+    time.sleep(0.8)
+    start = window()
+    front = _frontmost()
+    moved = act("move", x=start["x"] + 40, y=start["y"] + 30)
+    after_move = window()
+    resized = act("resize", width=start["width"] - 50, height=start["height"] - 40,
+                  ref=_first(_elements(client, pid), "AXTextArea")["ref"])
+    after_resize = window()
+    tiny = act("resize", width=10, height=10)
+    minimized = act("minimize")
+    restored = act("restore")
+    act("resize", width=start["width"], height=start["height"])
+    act("move", x=start["x"], y=start["y"])
+    back = window()
+    wrong = act("move", x=0, y=0, title="No Such Window zzz")
+    bad = act("zoom")
+    menu_bar = next(e for e in _elements(client, pid) if e["role"].startswith("AXMenuBarItem") and "ref" in e)
+    outside = act("minimize", ref=menu_bar["ref"])
+    still_front = _frontmost()
+    # close, on a second, empty document: also the one case here with two windows to tell apart by title.
+    # Windows are counted through System Events: TextEdit's own AppleScript list keeps a closed window while
+    # the app is in the background (measured: System Events and the window server drop it at once).
+    def names() -> list:
+        out = subprocess.run(["osascript", "-e", 'tell application "TextEdit" to get name of windows'],
+                             capture_output=True, text=True).stdout.strip()
+        return [n for n in out.split(", ") if n]
+
+    def count() -> str:
+        script = 'tell application "System Events" to get count of windows of process "TextEdit"'
+        return subprocess.run(["osascript", "-e", script], capture_output=True, text=True).stdout.strip()
+
+    before_count, before_names = count(), names()
+    subprocess.run(["osascript", "-e", 'tell application "TextEdit" to make new document'], check=True)
+    time.sleep(0.8)
+    new_names = [n for n in names() if n not in before_names]
+    closed = act("close", title=new_names[0]) if len(new_names) == 1 else None
+    after_close = count()
+    removed = closed.load_full_text() if closed is not None else []
+    front_after_close = _frontmost()
+    raised = act("raise")
+    front_after_raise = _frontmost()
+    # Later tests, and the next run's refresh test, need the app in the background again
+    subprocess.run(["osascript", "-e", 'tell application "Finder" to activate'], check=True)
+    checks = [
+        ("move puts the window where asked", "moved to (" in moved.raw
+         and (after_move["x"], after_move["y"]) == (start["x"] + 40, start["y"] + 30)),
+        ("resize by the ref of an element inside the window", "resized to " in resized.raw
+         and (after_resize["width"], after_resize["height"]) == (start["width"] - 50, start["height"] - 40)),
+        ("a size the app refuses is reported", "note: Asked for 10×10; the app kept " in tiny.raw),
+        ("minimize and restore", ": minimized." in minimized.raw and ": restored." in restored.raw),
+        ("the frame is back where it started",
+         all(back[k] == start[k] for k in ("x", "y", "width", "height"))),
+        ("an unknown title is an error that lists the windows", "No window titled" in wrong.raw and "Windows:" in wrong.raw),
+        ("an unknown action is an error", "'action' must be one of" in bad.raw),
+        ("a ref outside every window is an error", "is not inside a window." in outside.raw),
+        (f"none of that changed the front app ({front!r} -> {still_front!r})", front == still_front and front != ""),
+        (f"close by title closes that window only ({new_names}; windows {before_count} -> {after_close})",
+         closed is not None and ": closed." in closed.raw and after_close == before_count
+         and front_after_close == front),
+        ("the diff shows the window going away",
+         any(e["prefix"] == "-" and e["role"].startswith("AXWindow") for e in removed)),
+        (f"raise brings the app to the front (front is {front_after_raise!r})",
+         ": raised." in raised.raw and front_after_raise != front),
+    ]
+    for name, passed in checks:
+        (ok if passed else fail)(name)
+    return all(passed for _, passed in checks)
 
 
 def test_electron(client: MCPClient) -> bool:
@@ -1101,7 +1211,7 @@ def main():
     parser = argparse.ArgumentParser(description="MCP server test client")
     parser.add_argument("--test", choices=[
         "all", "tools", "open", "click", "refresh", "type", "press", "scroll", "cap", "visible",
-        "modifiers", "ax", "badmod", "paste", "apps", "menu", "drag", "hover", "browser", "electron",
+        "modifiers", "ax", "badmod", "paste", "apps", "menu", "clipboard", "window", "drag", "hover", "browser", "electron",
     ], default="all", help="'browser' opens Safari and is not part of 'all'")
     parser.add_argument("--app", default="TextEdit",
                         help="App to open for tests (default: TextEdit)")
@@ -1171,7 +1281,8 @@ def main():
 
         for name, test in (
             ("modifiers", test_modifiers), ("ax", test_ax_tools), ("badmod", test_invalid_modifier),
-            ("paste", test_paste), ("apps", test_list_apps), ("menu", test_menu),
+            ("paste", test_paste), ("apps", test_list_apps), ("menu", test_menu), ("clipboard", test_clipboard),
+            ("window", test_window),
             ("drag", test_drag), ("hover", test_hover),
         ):
             if args.test in ("all", name):

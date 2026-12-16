@@ -39,6 +39,12 @@ let pasteRestoreDelay = 1.0
 /// Pastes still waiting for their restore, so a paste that starts meanwhile keeps the user's content, not ours.
 @MainActor private var pendingPastes: [NSPasteboard.Name: PasteRestore] = [:]
 
+/// True while the pasteboard still holds a paste of ours, waiting for the user's content to be put back.
+@MainActor
+func hasPendingPaste(_ pasteboard: NSPasteboard = .general) -> Bool {
+    pendingPastes[pasteboard.name]?.changeCount == pasteboard.changeCount
+}
+
 /// Puts the snapshot back, unless something else was copied since our paste: that content is newer and stays.
 func restorePasteboard(_ restore: PasteRestore, to pasteboard: NSPasteboard = .general) {
     guard pasteboard.changeCount == restore.changeCount else { return }

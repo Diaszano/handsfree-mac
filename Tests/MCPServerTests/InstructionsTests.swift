@@ -25,6 +25,12 @@ struct InstructionsTests {
         }
     }
 
+    @Test func test_instructions_explainWindowsAndClipboard() {
+        for expected in ["handsfree_window_and_traverse", "handsfree_clipboard", "confidential"] {
+            #expect(serverInstructions.contains(expected), "\(expected)")
+        }
+    }
+
     @Test func test_instructions_explainRefs() {
         for expected in ["#e42", "`ref`", "synthetic: true", "method:", "ax-press"] {
             #expect(serverInstructions.contains(expected), "\(expected)")
