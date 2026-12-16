@@ -9,6 +9,8 @@ let commonToolProperties: [String: Value] = [
     "onlyVisibleElements": property(
         "boolean", "Only elements inside the app's windows, plus menus: smaller dump, same speed."),
     "delayAfterAction": property("number", "Seconds to wait after the action (default 0.2)."),
+    "waitFor": property("string", "After the action, wait until an element containing this text appears."),
+    "waitTimeout": property("number", "Seconds to wait for waitFor (default 5, max 15)."),
 ]
 
 /// `schema` plus `commonToolProperties`; a property the schema already defines wins.
@@ -61,6 +63,12 @@ let openAppTool = Tool(
         schema(["identifier": property("string", "App name, path or bundle ID.")], required: ["identifier"]))
 )
 
+let listAppsTool = Tool(
+    name: "handsfree_list_apps",
+    description: "Lists running apps with their PIDs and windows, without activating anything.",
+    inputSchema: schema([:], required: [])
+)
+
 let clickTool = Tool(
     name: "handsfree_click_and_traverse",
     description:
@@ -87,6 +95,10 @@ let clickTool = Tool(
                     "doubleClick": property("boolean", "Optional. Double-click instead of a single click."),
                     "rightClick": property("boolean", "Optional. Right-click (context menu) instead of a left click."),
                     "text": property("string", "Optional. Text to type after the click."),
+                    "paste": property(
+                        "boolean",
+                        "Optional. true pastes the text through the clipboard, false always types. Default: paste above 200 characters."
+                    ),
                     "pressKey": property(
                         "string", "Optional. Key to press after the click and `text`, e.g. Return, Tab, Escape."),
                     "pressKeyModifiers": modifiersProperty("while pressing `pressKey`"),
@@ -102,6 +114,10 @@ let typeTool = Tool(
             [
                 "pid": pidProperty,
                 "text": property("string", "Text to type."),
+                "paste": property(
+                    "boolean",
+                    "Optional. true pastes the text through the clipboard, false always types. Default: paste above 200 characters."
+                ),
                 "pressKey": property("string", "Optional. Key to press after typing, e.g. Return, Tab, Escape."),
                 "pressKeyModifiers": modifiersProperty("while pressing `pressKey`"),
             ], required: ["pid", "text"]))
@@ -169,6 +185,31 @@ let setSelectedTool = Tool(
             required: ["pid", "x", "y"]))
 )
 
+let dragTool = Tool(
+    name: "handsfree_drag_and_traverse",
+    description: "Drags with the left button from one point to another: reorder, resize, move sliders, drop files.",
+    inputSchema: withCommonProperties(
+        schema(
+            [
+                "pid": pidProperty,
+                "fromX": property("number", "X of the drag start, from the dump."),
+                "fromY": property("number", "Y of the drag start, from the dump."),
+                "toX": property("number", "X of the drag end, from the dump."),
+                "toY": property("number", "Y of the drag end, from the dump."),
+                "duration": property("number", "Seconds the drag takes (default 0.5)."),
+            ], required: ["pid", "fromX", "fromY", "toX", "toY"]))
+)
+
+let hoverTool = Tool(
+    name: "handsfree_hover_and_traverse",
+    description:
+        "Moves the pointer over x/y without clicking, to reveal tooltips and hover menus. Raise delayAfterAction for slow tooltips.",
+    inputSchema: withCommonProperties(
+        schema(
+            ["pid": pidProperty].merging(pointProperties("the pointer rests on")) { a, _ in a },
+            required: ["pid", "x", "y"]))
+)
+
 let refreshTool = Tool(
     name: "handsfree_refresh_traversal",
     description: "Traverses the app's accessibility tree without acting.",
@@ -176,6 +217,7 @@ let refreshTool = Tool(
 )
 
 let allTools = [
-    openAppTool, clickTool, typeTool, pressKeyTool, scrollTool, setValueTool, pressAXTool, setSelectedTool,
-    refreshTool,
+    openAppTool, listAppsTool, clickTool, typeTool, pressKeyTool, scrollTool, setValueTool, pressAXTool,
+    setSelectedTool,
+    dragTool, hoverTool, refreshTool,
 ]

@@ -272,6 +272,7 @@ def test_tools_list(client: MCPClient) -> bool:
     tools = client.list_tools()
     expected = {
         "handsfree_open_application_and_traverse",
+        "handsfree_list_apps",
         "handsfree_click_and_traverse",
         "handsfree_type_and_traverse",
         "handsfree_press_key_and_traverse",
@@ -279,6 +280,8 @@ def test_tools_list(client: MCPClient) -> bool:
         "handsfree_set_value_and_traverse",
         "handsfree_press_ax_and_traverse",
         "handsfree_set_selected_and_traverse",
+        "handsfree_drag_and_traverse",
+        "handsfree_hover_and_traverse",
         "handsfree_refresh_traversal",
     }
     found = {t["name"] for t in tools}
@@ -511,12 +514,106 @@ def test_invalid_modifier(client: MCPClient, pid: int) -> bool:
     return False
 
 
+def _frontmost() -> str:
+    script = 'tell application "System Events" to get name of first process whose frontmost is true'
+    return subprocess.run(["osascript", "-e", script], capture_output=True, text=True).stdout.strip()
+
+
+def test_list_apps(client: MCPClient, pid: int) -> bool:
+    section("Test: list_apps")
+    before = _frontmost()
+    result = client.call_tool("handsfree_list_apps", {})
+    after = _frontmost()
+    lines = result.raw.splitlines()
+    checks = [
+        ("one app is marked [frontmost]", sum(l.startswith("pid:") and "[frontmost]" in l for l in lines) == 1),
+        (f"the target app (pid {pid}) is listed with a window",
+         any(l.startswith(f"pid:{pid} ") for l in lines) and any(l.startswith("  window ") for l in lines)),
+        (f"frontmost app unchanged ({before!r})", before == after and before != ""),
+    ]
+    for name, passed in checks:
+        (ok if passed else fail)(name)
+    return all(passed for _, passed in checks)
+
+
+def test_drag(client: MCPClient, pid: int) -> bool:
+    """Drags the window by its title bar 120 px to the right and back."""
+    section("Test: drag")
+
+    def window() -> dict:
+        return _first(_elements(client, pid), "AXWindow")
+
+    start = window()
+    grip = {"x": start["x"] + start["width"] // 2, "y": start["y"] + 14}
+    result = client.call_tool("handsfree_drag_and_traverse", {
+        "pid": pid, "fromX": grip["x"], "fromY": grip["y"], "toX": grip["x"] + 120, "toY": grip["y"],
+    })
+    moved = window()
+    client.call_tool("handsfree_drag_and_traverse", {
+        "pid": pid, "fromX": grip["x"] + 120, "fromY": grip["y"], "toX": grip["x"], "toY": grip["y"],
+    })
+    back = window()
+    checks = [
+        ("drag call succeeded", result.status == "success" and "Dragged (" in result.raw),
+        (f"window moved right by {moved['x'] - start['x']} px (expected 100-140)", 100 <= moved["x"] - start["x"] <= 140),
+        (f"dragging back returned it (off by {back['x'] - start['x']} px)", abs(back["x"] - start["x"]) <= 20),
+    ]
+    for name, passed in checks:
+        (ok if passed else fail)(name)
+    return all(passed for _, passed in checks)
+
+
+def test_hover(client: MCPClient, pid: int) -> bool:
+    section("Test: hover")
+    target = _first([e for e in _elements(client, pid) if e["in_viewport"]], "AXCheckBox")
+    if not target:
+        info("Skipped: needs a checkbox (TextEdit)")
+        return True
+    result = client.call_tool("handsfree_hover_and_traverse", {"pid": pid, **_box(target), "delayAfterAction": 1.5})
+    if result.status == "success" and "Hovered at" in result.raw:
+        ok("hover succeeded")
+        return True
+    fail(f"hover failed: {result.raw[:200]}")
+    return False
+
+
+def test_paste(client: MCPClient, pid: int) -> bool:
+    """Long text goes through the clipboard: fast, complete, and the user's clipboard comes back."""
+    section("Test: long text is pasted, clipboard restored")
+    area = _first(_elements(client, pid), "AXTextArea")
+    if not area:
+        info("Skipped: no text area in this app")
+        return True
+    subprocess.run(["pbcopy"], input="ORIGINAL", text=True, check=True)
+    client.call_tool("handsfree_set_value_and_traverse", {"pid": pid, **_box(area), "value": ""})
+    client.call_tool("handsfree_click_and_traverse", {"pid": pid, **_box(area)})
+    start = time.time()
+    result = client.call_tool("handsfree_type_and_traverse", {"pid": pid, "text": "x" * 1000})
+    elapsed = time.time() - start
+    script = 'tell application "TextEdit" to get count of characters of text of front document'
+    typed = subprocess.run(["osascript", "-e", script], capture_output=True, text=True).stdout.strip()
+    time.sleep(1.5)  # the clipboard comes back a second after the call, once the app has pasted
+    clipboard = subprocess.run(["pbpaste"], capture_output=True, text=True).stdout
+    checks = [
+        (f"call succeeded in {elapsed:.1f}s (typing would take 30s)", result.status == "success" and elapsed < 5),
+        (f"field holds 1000 characters (got {typed})", typed == "1000"),
+        (f"clipboard restored (got {clipboard[:20]!r})", clipboard == "ORIGINAL"),
+    ]
+    for name, passed in checks:
+        (ok if passed else fail)(name)
+    return all(passed for _, passed in checks)
+
+
 def test_browser(client: MCPClient) -> bool:
     """Scroll direction and click auto-scroll against scripts/fixtures/long.html in Safari. Opens Safari."""
     section("Test: scrolling in a browser (Safari)")
     fixture = os.path.join(PROJECT_ROOT, "scripts", "fixtures", "long.html")
     subprocess.run(["open", "-a", "Safari", fixture], check=True)
-    time.sleep(3)
+    time.sleep(2)
+    # Navigate again: a tab left over from an earlier run keeps its scroll position and loaded content
+    reload = f'tell application "Safari" to set URL of front document to "file://{fixture}"'
+    subprocess.run(["osascript", "-e", reload], check=True)
+    time.sleep(2)
     pid = client.call_tool("handsfree_open_application_and_traverse", {"identifier": "Safari"}).pid
 
     def line(label: str) -> Optional[dict]:
@@ -535,12 +632,21 @@ def test_browser(client: MCPClient) -> bool:
     center = {"pid": pid, "x": window["x"] + window["width"] // 2, "y": window["y"] + window["height"] // 2}
     checks = []
 
+    loader = line("CARREGAR")
+    result = client.call_tool("handsfree_click_and_traverse", {"pid": pid, **_box(loader), "waitFor": "CARREGADO"})
+    checks.append(("waitFor returns once late content appears", "wait: 'CARREGADO' appeared" in result.raw))
+    result = client.call_tool("handsfree_refresh_traversal", {"pid": pid, "waitFor": "JAMAIS", "waitTimeout": 1})
+    checks.append(("waitFor times out as an error", "timed out" in result.raw and result.status == "error"))
+
     client.call_tool("handsfree_scroll_and_traverse", {**center, "deltaY": -500})
     time.sleep(1)
     top = line("LINHA-005")
-    client.call_tool("handsfree_scroll_and_traverse", {**center, "deltaY": 10})
+    scrolled = client.call_tool("handsfree_scroll_and_traverse", {**center, "deltaY": 10})
     time.sleep(1)
     down = line("LINHA-005")
+    diff_lines = len(open(scrolled.file).read().splitlines())
+    checks.append((f"scroll diff lists only what came on screen ({diff_lines} lines)",
+                   "now on screen" in scrolled.raw and diff_lines < 60))
     checks.append(("positive deltaY scrolls down", bool(top and down and down["y"] < top["y"])))
     client.call_tool("handsfree_scroll_and_traverse", {**center, "deltaY": -10})
     time.sleep(1)
@@ -558,11 +664,26 @@ def test_browser(client: MCPClient) -> bool:
     checks.append(("clicking the menu bar does not scroll the page", bool(after and after["y"] == before["y"])))
 
     last = [e for e in _elements(client, pid) if e["text"].startswith("LINHA-") and "width" in e][-1]
-    result = client.call_tool("handsfree_click_and_traverse", {"pid": pid, **_box(last)})
+    client.call_tool("handsfree_click_and_traverse", {"pid": pid, **_box(last)})
+    time.sleep(0.5)
+    checks.append((f"click reaches {last['text']}, thousands of pixels below", title() == "CLICOU-" + last["text"][-3:]))
+
+    first = line("LINHA-001")
+    client.call_tool("handsfree_click_and_traverse", {"pid": pid, **_box(first)})
+    time.sleep(0.5)
+    checks.append((f"click reaches LINHA-001, {-first['y']} px above", first["y"] < -3000 and title() == "CLICOU-001"))
+
+    far = {"pid": pid, "x": center["x"], "y": center["y"] + 200000}
+    result = client.call_tool("handsfree_click_and_traverse", far)
     checks.append(("an unreachable target is an error, not a blind click", "Could not scroll" in result.raw))
 
     result = client.call_tool("handsfree_scroll_and_traverse", {"pid": pid, "x": center["x"], "y": -5000, "deltaY": 3})
     checks.append(("scrolling outside every window is an error", "outside every window" in result.raw))
+
+    client.call_tool("handsfree_scroll_and_traverse", {**center, "deltaY": 100000})
+    time.sleep(1)
+    result = client.call_tool("handsfree_scroll_and_traverse", {**center, "deltaY": 100000})
+    checks.append(("scrolling at the end of the page brings nothing new", "Nothing new on screen." in result.raw))
 
     for name, passed in checks:
         (ok if passed else fail)(name)
@@ -716,7 +837,7 @@ def main():
     parser = argparse.ArgumentParser(description="MCP server test client")
     parser.add_argument("--test", choices=[
         "all", "tools", "open", "click", "refresh", "type", "press", "scroll", "cap", "visible",
-        "modifiers", "ax", "badmod", "browser",
+        "modifiers", "ax", "badmod", "paste", "apps", "drag", "hover", "browser",
     ], default="all", help="'browser' opens Safari and is not part of 'all'")
     parser.add_argument("--app", default="TextEdit",
                         help="App to open for tests (default: TextEdit)")
@@ -784,7 +905,11 @@ def main():
             if pid:
                 results.append(("type", test_type(client, pid)))
 
-        for name, test in (("modifiers", test_modifiers), ("ax", test_ax_tools), ("badmod", test_invalid_modifier)):
+        for name, test in (
+            ("modifiers", test_modifiers), ("ax", test_ax_tools), ("badmod", test_invalid_modifier),
+            ("paste", test_paste), ("apps", test_list_apps),
+            ("drag", test_drag), ("hover", test_hover),
+        ):
             if args.test in ("all", name):
                 if pid is None:
                     pid = test_open_app(client, args.app)

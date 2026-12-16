@@ -119,26 +119,31 @@ Every tool returns a compact summary with the path to a text dump of the accessi
 | Tool | What it does |
 |---|---|
 | `handsfree_open_application_and_traverse` | Opens or activates an app (`identifier`: name as displayed, bundle ID or path) and traverses its accessibility tree. |
+| `handsfree_list_apps` | Lists running apps with their PIDs and windows (title and frame), without activating anything. Takes no parameters. |
 | `handsfree_click_and_traverse` | Clicks at `x`/`y` (+ optional `width`/`height` to click the center) or finds an element by `element` text (optional `role`). Can also `doubleClick`, `rightClick`, type `text` and press `pressKey` (+ `pressKeyModifiers`) in the same call. |
-| `handsfree_type_and_traverse` | Types `text` into the focused field, optionally followed by `pressKey`. |
+| `handsfree_type_and_traverse` | Types `text` into the focused field, optionally followed by `pressKey`. Text longer than 200 characters is pasted through the clipboard, which is restored about a second later; `paste: true`/`false` forces either way. |
 | `handsfree_press_key_and_traverse` | Presses `keyName` with optional `modifierFlags` (`Shift`, `Control`, `Option`, `Command`, `Function`, ...). |
-| `handsfree_scroll_and_traverse` | Scrolls at `x`/`y` by `deltaY` (and optional `deltaX`) lines. |
+| `handsfree_scroll_and_traverse` | Scrolls at `x`/`y` by `deltaY` (and optional `deltaX`) lines. The diff lists what came on screen, with its new coordinates. |
 | `handsfree_set_value_and_traverse` | Writes `value` straight into the AX element under `x`/`y` (`kAXValueAttribute`), bypassing the input event tap. For fields where typing fails. |
 | `handsfree_press_ax_and_traverse` | Performs `kAXPressAction` on the element under `x`/`y`. For buttons that drop synthetic clicks (Catalyst, sandboxed apps). |
 | `handsfree_set_selected_and_traverse` | Sets `kAXSelectedAttribute` on the element under `x`/`y` (`selected`, default `true`). For table rows and sidebar entries. |
+| `handsfree_drag_and_traverse` | Drags with the left button from `fromX`/`fromY` to `toX`/`toY` over `duration` seconds (default 0.5). |
+| `handsfree_hover_and_traverse` | Moves the pointer over `x`/`y` without clicking, to reveal tooltips and hover menus. |
 | `handsfree_refresh_traversal` | Only traverses the tree of the app identified by `pid`, with no action. |
 
-All tools except `handsfree_open_application_and_traverse` take the target `pid`.
+All tools except `handsfree_open_application_and_traverse` and `handsfree_list_apps` take the target `pid`.
 
 For element-based clicks, `requireUniqueMatch: true` rejects multiple matches, including matches outside the visible area. The error lists candidates in ranking order with their roles and coordinates. Choose one from that list and retry with coordinates, for example `{"pid": 123, "x": 100, "y": 200, "width": 80, "height": 30}`. This option cannot be used with coordinate clicks. When omitted, the existing ranking chooses the first match.
 
 If the action completed but saving the tree fails, the response has `isError: true` and a `file_error` describing the action result and write failure. It omits the unavailable file path, size and grep hint; do not repeat the action without checking its result.
 
-**Common optional parameters** (accepted by every tool):
+**Common optional parameters** (accepted by every tool except `handsfree_list_apps`):
 
 - `includeScreenshot` (boolean): save a PNG of the target window. By default it is only saved by `handsfree_open_application_and_traverse` and when the call fails; pass `true` to always save one, `false` to never.
 - `onlyVisibleElements` (boolean): keep only elements inside the app's windows, plus menus (smaller dump, same speed).
 - `delayAfterAction` (number): delay in seconds after the action.
+- `waitFor` (string): after the action, wait until an element containing this text appears. On timeout the call is an error and still returns the last dump.
+- `waitTimeout` (number): seconds to wait for `waitFor` (default 5, max 15).
 
 Responses are saved under `$TMPDIR/handsfree-mac/` (mode `0700`, files older than one day are pruned at startup). Each line is one element: `[AXButton (button)] "Open" x:680 y:520 w:80 h:30 visible`.
 

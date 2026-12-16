@@ -24,7 +24,8 @@ class ContractTests(unittest.TestCase):
         for name, tool in self.tools.items():
             with self.subTest(tool=name):
                 properties = tool["inputSchema"]["properties"]
-                self.assertEqual(properties["includeScreenshot"]["type"], "boolean")
+                if name != "handsfree_list_apps":  # reads only: no dump, no screenshot, no common options
+                    self.assertEqual(properties["includeScreenshot"]["type"], "boolean")
                 if "pid" in properties:
                     self.assertEqual(properties["pid"]["type"], "integer")
                 for field in ("deltaX", "deltaY"):
