@@ -1872,7 +1872,7 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
 /// Client-neutral guidance sent to every MCP client in the initialize response.
 let serverInstructions = """
     Each call returns a short text summary:
-    - file: full accessibility dump (.txt), one element per line: [Role] "text" x:N y:N w:W h:H visible. Diff lines start with + added, - removed, ~ modified. Search it (e.g. grep) instead of opening it whole.
+    - file: full accessibility dump (.txt), one element per line: [Role] "text" x:N y:N w:W h:H visible [state]. State tokens appear only when not default: disabled, focused, selected, checked, unchecked, mixed, expanded, value:N. Diff lines start with + added, - removed, ~ modified. Search it (e.g. grep) instead of opening it whole.
     - content: the file inline, when it is short. Then there is no need to open the file.
     - visible_elements: on-screen elements with coordinates.
     - screenshot: PNG of the target window. Captured on open_application, on errors, or when you pass includeScreenshot: true. View it only when the summary is ambiguous or an action seemed to have no effect.

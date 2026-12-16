@@ -465,9 +465,9 @@ Run: `make build && for a in Finder Safari "System Settings"; do python3 scripts
 
 | App | Antes (median_ms / elements / elements_per_s) | Depois | Razão |
 |---|---|---|---|
-| Finder | 499 / 568 / 1139 | | |
-| Safari | 355 / 632 / 1781 | | |
-| System Settings | 387 / 313 / 810 | | |
+| Finder | 499 / 568 / 1139 | 158 / 566 / 3589 | 3,2x |
+| Safari | 355 / 632 / 1781 | 136 / 631 / 4648 | 2,6x |
+| System Settings | 387 / 313 / 810 | 142 / 305 / 2148 | 2,7x |
 
 Leitura truncada antes ou depois compara por `elements_per_s`; as demais por `median_ms`.
 Expected: nenhum app mais lento; pelo menos um com razão de 2x ou mais. Se algum ficou mais lento, **parar e reportar** com os números: a etapa não fecha assim (ver "Como saber que deu certo" na spec).

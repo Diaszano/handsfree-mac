@@ -39,6 +39,7 @@ MCP tool responses are saved as flat text files to a private per-user directory,
 - To find specific elements: `grep -n "AXButton" <file from summary>`
 - To get coordinates for an element: `grep "search text" <file from summary>`
 - Each line is one element: `[AXButton (button)] "Open" x:680 y:520 w:80 h:30 visible`
+- State tokens follow `visible`, only when not default: disabled, focused, selected, checked, unchecked, mixed, expanded, value:N. A state change shows in a diff as `~ [AXCheckBox] "Wi-Fi" | state: 'unchecked' -> 'checked'`
 - Diff lines use prefixes: `+` added, `-` removed, `~` modified
 - Don't read entire files into context — use targeted grep searches
 - For diffs, the summary includes counts of added/removed/modified elements and up to 3 notable text changes

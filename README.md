@@ -145,7 +145,7 @@ If the action completed but saving the tree fails, the response has `isError: tr
 - `waitFor` (string): after the action, wait until an element containing this text appears. On timeout the call is an error and still returns the last dump.
 - `waitTimeout` (number): seconds to wait for `waitFor` (default 5, max 15).
 
-Responses are saved under `$TMPDIR/handsfree-mac/` (mode `0700`, files older than one day are pruned at startup). Each line is one element: `[AXButton (button)] "Open" x:680 y:520 w:80 h:30 visible`.
+Responses are saved under `$TMPDIR/handsfree-mac/` (mode `0700`, files older than one day are pruned at startup). Each line is one element: `[AXButton (button)] "Open" x:680 y:520 w:80 h:30 visible`. State tokens follow `visible`, only when not default: disabled, focused, selected, checked, unchecked, mixed, expanded, value:N. A state change shows in a diff as `~ [AXCheckBox] "Wi-Fi" | state: 'unchecked' -> 'checked'`.
 
 For the full, always up-to-date schemas see `llms.txt` or ask the server for its tool list.
 
