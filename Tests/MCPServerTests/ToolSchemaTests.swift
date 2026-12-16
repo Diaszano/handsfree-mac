@@ -8,10 +8,10 @@ struct ToolSchemaTests {
         tool.inputSchema.objectValue?["required"]?.arrayValue?.compactMap { $0.stringValue } ?? []
     }
 
-    @Test func test_tools_nineInOrder() {
+    @Test func test_tools_inOrder() {
         #expect(
             allTools.map(\.name) == [
-                "handsfree_open_application_and_traverse", "handsfree_click_and_traverse",
+                "handsfree_open_application_and_traverse", "handsfree_list_apps", "handsfree_click_and_traverse",
                 "handsfree_type_and_traverse", "handsfree_press_key_and_traverse",
                 "handsfree_scroll_and_traverse", "handsfree_set_value_and_traverse",
                 "handsfree_press_ax_and_traverse", "handsfree_set_selected_and_traverse",

@@ -272,6 +272,7 @@ def test_tools_list(client: MCPClient) -> bool:
     tools = client.list_tools()
     expected = {
         "handsfree_open_application_and_traverse",
+        "handsfree_list_apps",
         "handsfree_click_and_traverse",
         "handsfree_type_and_traverse",
         "handsfree_press_key_and_traverse",
@@ -511,6 +512,28 @@ def test_invalid_modifier(client: MCPClient, pid: int) -> bool:
     return False
 
 
+def _frontmost() -> str:
+    script = 'tell application "System Events" to get name of first process whose frontmost is true'
+    return subprocess.run(["osascript", "-e", script], capture_output=True, text=True).stdout.strip()
+
+
+def test_list_apps(client: MCPClient, pid: int) -> bool:
+    section("Test: list_apps")
+    before = _frontmost()
+    result = client.call_tool("handsfree_list_apps", {})
+    after = _frontmost()
+    lines = result.raw.splitlines()
+    checks = [
+        ("one app is marked [frontmost]", sum(l.startswith("pid:") and "[frontmost]" in l for l in lines) == 1),
+        (f"the target app (pid {pid}) is listed with a window",
+         any(l.startswith(f"pid:{pid} ") for l in lines) and any(l.startswith("  window ") for l in lines)),
+        (f"frontmost app unchanged ({before!r})", before == after and before != ""),
+    ]
+    for name, passed in checks:
+        (ok if passed else fail)(name)
+    return all(passed for _, passed in checks)
+
+
 def test_paste(client: MCPClient, pid: int) -> bool:
     """Long text goes through the clipboard: fast, complete, and the user's clipboard comes back."""
     section("Test: long text is pasted, clipboard restored")
@@ -742,7 +765,7 @@ def main():
     parser = argparse.ArgumentParser(description="MCP server test client")
     parser.add_argument("--test", choices=[
         "all", "tools", "open", "click", "refresh", "type", "press", "scroll", "cap", "visible",
-        "modifiers", "ax", "badmod", "paste", "browser",
+        "modifiers", "ax", "badmod", "paste", "apps", "browser",
     ], default="all", help="'browser' opens Safari and is not part of 'all'")
     parser.add_argument("--app", default="TextEdit",
                         help="App to open for tests (default: TextEdit)")
@@ -812,7 +835,7 @@ def main():
 
         for name, test in (
             ("modifiers", test_modifiers), ("ax", test_ax_tools), ("badmod", test_invalid_modifier),
-            ("paste", test_paste),
+            ("paste", test_paste), ("apps", test_list_apps),
         ):
             if args.test in ("all", name):
                 if pid is None:

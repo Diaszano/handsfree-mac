@@ -61,6 +61,12 @@ let openAppTool = Tool(
         schema(["identifier": property("string", "App name, path or bundle ID.")], required: ["identifier"]))
 )
 
+let listAppsTool = Tool(
+    name: "handsfree_list_apps",
+    description: "Lists running apps with their PIDs and windows, without activating anything.",
+    inputSchema: schema([:], required: [])
+)
+
 let clickTool = Tool(
     name: "handsfree_click_and_traverse",
     description:
@@ -184,6 +190,7 @@ let refreshTool = Tool(
 )
 
 let allTools = [
-    openAppTool, clickTool, typeTool, pressKeyTool, scrollTool, setValueTool, pressAXTool, setSelectedTool,
+    openAppTool, listAppsTool, clickTool, typeTool, pressKeyTool, scrollTool, setValueTool, pressAXTool,
+    setSelectedTool,
     refreshTool,
 ]

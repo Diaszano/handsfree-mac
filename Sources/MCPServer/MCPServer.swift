@@ -1785,6 +1785,12 @@ func setupAndStartServer() async throws -> Server {
         fputs("log: handler(CallTool): received request for tool: \(params.name).\n", stderr)
         fputs("log: handler(CallTool): argument keys: \(params.arguments?.keys.sorted() ?? [])\n", stderr)
 
+        // Read-only and touches no app: no input guard, no focus change, no dump file
+        if params.name == listAppsTool.name {
+            let list = await MainActor.run { formatAppList(collectApps()) }
+            return .init(content: [.text(text: list, annotations: nil, _meta: nil)], isError: false)
+        }
+
         // Declared outside `do` so they're accessible in `catch InputGuardCancelled`
         var savedFrontmostApp: NSRunningApplication?
         var savedCursorPos: CGPoint?
