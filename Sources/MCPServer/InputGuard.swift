@@ -25,7 +25,7 @@ final class InputGuard: @unchecked Sendable {
 
     // MARK: - State
     private var eventTap: CFMachPort?
-    private var runLoopSource: CFRunLoopSource?
+    private var tapRunLoop: CFRunLoop?
     private var watchdogTimer: DispatchSourceTimer?
     private let lock = NSLock()
     private var _engaged = false
@@ -72,9 +72,7 @@ final class InputGuard: @unchecked Sendable {
 
         fputs("log: InputGuard: engaging — \(message)\n", stderr)
 
-        // Create event tap and show overlay synchronously on main thread.
-        // Swift concurrency's `await` yields the main thread between suspension points,
-        // so the main run loop can still process event tap callbacks during automation.
+        // The overlay is AppKit, so it is built on the main thread; the tap runs on its own (see createEventTap).
         if Thread.isMainThread {
             createEventTap()
             buildAndShowOverlay(message: Self.overlayMessage(message, tapActive: eventTap != nil))
@@ -112,59 +110,70 @@ final class InputGuard: @unchecked Sendable {
 
     // MARK: - CGEventTap
 
-    private func createEventTap() {
-        // Build mask incrementally to avoid Swift type-checker timeout.
-        var mask: CGEventMask = 0
-        mask |= (1 << CGEventType.keyDown.rawValue)
-        mask |= (1 << CGEventType.keyUp.rawValue)
-        mask |= (1 << CGEventType.leftMouseDown.rawValue)
-        mask |= (1 << CGEventType.leftMouseUp.rawValue)
-        mask |= (1 << CGEventType.rightMouseDown.rawValue)
-        mask |= (1 << CGEventType.rightMouseUp.rawValue)
-        mask |= (1 << CGEventType.mouseMoved.rawValue)
-        mask |= (1 << CGEventType.leftMouseDragged.rawValue)
-        mask |= (1 << CGEventType.rightMouseDragged.rawValue)
-        mask |= (1 << CGEventType.scrollWheel.rawValue)
-        mask |= (1 << CGEventType.flagsChanged.rawValue)
-
-        let refcon = Unmanaged.passUnretained(self).toOpaque()
-
-        // kCGHeadInsertEventTap = 0 (Swift overlay doesn't expose the enum case name)
-        let headInsert = CGEventTapPlacement(rawValue: 0)!
-        guard
-            let tap = CGEvent.tapCreate(
-                tap: .cghidEventTap,
-                place: headInsert,
-                options: .defaultTap,
-                eventsOfInterest: mask,
-                callback: inputGuardCallback,
-                userInfo: refcon
-            )
-        else {
-            fputs("error: InputGuard: failed to create CGEventTap (check Accessibility permissions)\n", stderr)
-            // keep _engaged so disengage() still removes the overlay
-            return
-        }
-
-        eventTap = tap
-        runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-        // CGEventTap must be on the main run loop to receive events
-        CFRunLoopAddSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
-        CGEvent.tapEnable(tap: tap, enable: true)
-        let isEnabled = CGEvent.tapIsEnabled(tap: tap)
-        fputs("log: InputGuard: CGEventTap created on main run loop, enabled=\(isEnabled)\n", stderr)
+    /// True for events this process posted. Hardware events carry PID 0, other apps' events their own PID.
+    static func isOwnEvent(sourcePID: Int64, ownPID: Int32) -> Bool {
+        sourcePID == Int64(ownPID)
     }
 
+    /// The tap is served by its own thread: the SDK blocks the main thread (usleep between posted events), and a
+    /// tap waiting on a blocked run loop is disabled by the system and cannot see Esc until the action ends.
+    private func createEventTap() {
+        let ready = DispatchSemaphore(value: 0)
+        let thread = Thread { [self] in
+            // Build mask incrementally to avoid Swift type-checker timeout.
+            var mask: CGEventMask = 0
+            mask |= (1 << CGEventType.keyDown.rawValue)
+            mask |= (1 << CGEventType.keyUp.rawValue)
+            mask |= (1 << CGEventType.leftMouseDown.rawValue)
+            mask |= (1 << CGEventType.leftMouseUp.rawValue)
+            mask |= (1 << CGEventType.rightMouseDown.rawValue)
+            mask |= (1 << CGEventType.rightMouseUp.rawValue)
+            mask |= (1 << CGEventType.mouseMoved.rawValue)
+            mask |= (1 << CGEventType.leftMouseDragged.rawValue)
+            mask |= (1 << CGEventType.rightMouseDragged.rawValue)
+            mask |= (1 << CGEventType.scrollWheel.rawValue)
+            mask |= (1 << CGEventType.flagsChanged.rawValue)
+
+            // kCGHeadInsertEventTap = 0 (Swift overlay doesn't expose the enum case name)
+            guard
+                let tap = CGEvent.tapCreate(
+                    tap: .cghidEventTap,
+                    place: CGEventTapPlacement(rawValue: 0)!,
+                    options: .defaultTap,
+                    eventsOfInterest: mask,
+                    callback: inputGuardCallback,
+                    userInfo: Unmanaged.passUnretained(self).toOpaque()
+                )
+            else {
+                fputs("error: InputGuard: failed to create CGEventTap (check Accessibility permissions)\n", stderr)
+                // keep _engaged so disengage() still removes the overlay
+                ready.signal()
+                return
+            }
+            let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+            CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes)
+            CGEvent.tapEnable(tap: tap, enable: true)
+            eventTap = tap
+            tapRunLoop = CFRunLoopGetCurrent()
+            fputs("log: InputGuard: CGEventTap created on its own thread\n", stderr)
+            ready.signal()
+            CFRunLoopRun()
+        }
+        thread.name = "handsfree.input-guard"
+        thread.start()
+        // engage() reports whether the tap is active, so wait for the thread to say
+        _ = ready.wait(timeout: .now() + 1)
+    }
+
+    /// Safe from the tap's own callback (the Esc path): stopping the run loop ends the thread once it returns.
     private func destroyEventTap() {
         if let tap = eventTap {
             CGEvent.tapEnable(tap: tap, enable: false)
-            if let source = runLoopSource {
-                CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
-            }
             CFMachPortInvalidate(tap)
         }
+        if let loop = tapRunLoop { CFRunLoopStop(loop) }
         eventTap = nil
-        runLoopSource = nil
+        tapRunLoop = nil
         fputs("log: InputGuard: CGEventTap destroyed\n", stderr)
     }
 
@@ -314,12 +323,8 @@ private func inputGuardCallback(
         return Unmanaged.passUnretained(event)
     }
 
-    // Let programmatic events through.
-    // Our CGEvent.post() calls use .hidSystemState source which has a non-zero stateID.
-    // Hardware events have stateID == 0.
-    let sourceStateID = event.getIntegerValueField(.eventSourceStateID)
-    // Events we post with a nil source (auto-scroll before a click) also have stateID 0: match them by PID.
-    if sourceStateID != 0 || event.getIntegerValueField(.eventSourceUnixProcessID) == Int64(getpid()) {
+    // Let our own events through; everything else is the user (or another process) and is blocked.
+    if InputGuard.isOwnEvent(sourcePID: event.getIntegerValueField(.eventSourceUnixProcessID), ownPID: getpid()) {
         return Unmanaged.passUnretained(event)
     }
 
