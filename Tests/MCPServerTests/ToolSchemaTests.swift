@@ -15,7 +15,8 @@ struct ToolSchemaTests {
                 "handsfree_type_and_traverse", "handsfree_press_key_and_traverse",
                 "handsfree_scroll_and_traverse", "handsfree_set_value_and_traverse",
                 "handsfree_press_ax_and_traverse", "handsfree_set_selected_and_traverse",
-                "handsfree_drag_and_traverse", "handsfree_hover_and_traverse", "handsfree_refresh_traversal",
+                "handsfree_menu_and_traverse", "handsfree_drag_and_traverse", "handsfree_hover_and_traverse",
+                "handsfree_refresh_traversal",
             ])
     }
 
@@ -36,5 +37,13 @@ struct ToolSchemaTests {
         #expect(required(pressKeyTool) == ["pid", "keyName"])
         #expect(required(dragTool) == ["pid", "fromX", "fromY", "toX", "toY"])
         #expect(required(hoverTool) == ["pid", "x", "y"])
+    }
+
+    @Test func test_menuTool_schema() {
+        let properties = menuTool.inputSchema.objectValue?["properties"]?.objectValue
+        #expect(required(menuTool) == ["pid", "path"])
+        #expect(properties?["path"]?.objectValue?["type"]?.stringValue == "array")
+        #expect(properties?["path"]?.objectValue?["items"]?.objectValue?["type"]?.stringValue == "string")
+        #expect(properties?["includeScreenshot"] != nil)
     }
 }

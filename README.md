@@ -35,7 +35,11 @@ swift build -c release
 
 ### Accessibility permission
 
-The host application (Claude Desktop, Terminal, iTerm, VS Code, etc.) needs permission in **System Settings > Privacy & Security > Accessibility**.
+The host application (Claude Desktop, Terminal, iTerm, VS Code, etc.) needs permission in **System Settings > Privacy & Security > Accessibility**. When it is missing, the error names the app the server believes needs it.
+
+Screenshots also need **Screen Recording** for the same app. Without it the summary says `screenshot: unavailable — …` instead of pointing to an empty image; the server never opens the permission dialog itself.
+
+Electron apps (Slack, VS Code, Bruno) keep their accessibility tree nearly empty until asked: the server asks on the first read of each app and, when that read comes back nearly empty, waits up to 3 seconds for the tree, once.
 
 ## Client configuration
 
@@ -126,6 +130,7 @@ Every tool returns a compact summary with the path to a text dump of the accessi
 | `handsfree_scroll_and_traverse` | Scrolls at `x`/`y` by `deltaY` (and optional `deltaX`) lines. The diff lists what came on screen, with its new coordinates. |
 | `handsfree_set_value_and_traverse` | Writes `value` straight into the AX element named by `ref` or under `x`/`y` (`kAXValueAttribute`), bypassing the input event tap. For fields where typing fails. |
 | `handsfree_press_ax_and_traverse` | Performs `kAXPressAction` on the element named by `ref` or under `x`/`y`, without activating the app. For buttons that drop synthetic clicks (Catalyst, sandboxed apps). |
+| `handsfree_menu_and_traverse` | Presses a menu bar item by `path`, e.g. `["File", "Export As", "PDF…"]`, through accessibility, without opening the menu on screen. A path that stops at a menu or submenu (or `[]`) lists its items with shortcuts. The app is activated only when the item is disabled while it sits in the background. The Apple menu is out of reach. |
 | `handsfree_set_selected_and_traverse` | Sets `kAXSelectedAttribute` on the element named by `ref` or under `x`/`y` (`selected`, default `true`). For table rows and sidebar entries. |
 | `handsfree_drag_and_traverse` | Drags with the left button from `fromX`/`fromY` to `toX`/`toY` over `duration` seconds (default 0.5). |
 | `handsfree_hover_and_traverse` | Moves the pointer over `x`/`y` without clicking, to reveal tooltips and hover menus. |

@@ -110,6 +110,65 @@ struct TraversalTests {
         #expect(tokens("AXSlider", value: 1.0 / 3) == ["value:0.3333"])
     }
 
+    // An Electron app builds its tree about a second after being asked: growth, then two equal reads
+    @Test func test_treeSettled() {
+        #expect(!treeSettled(counts: [12]))
+        #expect(!treeSettled(counts: [12, 12, 12]))  // never grew: only the deadline ends the wait
+        #expect(!treeSettled(counts: [12, 13, 189]))  // still growing
+        #expect(treeSettled(counts: [12, 13, 189, 189]))
+    }
+
+    // macOS grants permissions to the app at the top of the process chain (the terminal, the editor)
+    @Test func test_hostApp() {
+        let chain = [("zsh", false), ("claude", false), ("WezTerm", true), ("launchd", false)]
+        #expect(hostApp(ancestors: chain) == HostApp(name: "WezTerm", isApp: true))
+        // No app up the chain (tmux, a daemon): the parent is a clue, not the answer
+        #expect(hostApp(ancestors: [("node", false), ("launchd", false)]) == HostApp(name: "node", isApp: false))
+        #expect(hostApp(ancestors: []) == HostApp(name: "this process", isApp: false))
+    }
+
+    @Test func test_permissionTexts() {
+        let wezterm = HostApp(name: "WezTerm", isApp: true)
+        let node = HostApp(name: "node", isApp: false)
+        #expect(
+            TraversalError.accessibilityDenied(app: wezterm).localizedDescription
+                == #"Accessibility access is denied for "WezTerm". Grant it in System Settings > Privacy & Security > Accessibility, then restart WezTerm."#
+        )
+        #expect(
+            TraversalError.accessibilityDenied(app: node).localizedDescription
+                == #"Accessibility access is denied for the app that started this server (its parent process is "node"). Grant it in System Settings > Privacy & Security > Accessibility, then restart that app."#
+        )
+        #expect(screenRecordingNote(granted: true, app: wezterm) == nil)
+        #expect(
+            screenRecordingNote(granted: false, app: wezterm)
+                == #"unavailable — Screen Recording is not granted to "WezTerm" (System Settings > Privacy & Security > Screen Recording; restart "WezTerm" afterwards)"#
+        )
+        #expect(
+            screenRecordingNote(granted: false, app: node)
+                == #"unavailable — Screen Recording is not granted to the app that started this server (its parent process is "node") (System Settings > Privacy & Security > Screen Recording; restart that app afterwards)"#
+        )
+    }
+
+    // Bruno's first read already has its 110 positioned elements: only a nearly empty window is worth a wait
+    @Test func test_looksUnbuilt() {
+        #expect(looksUnbuilt(positioned: 12))
+        #expect(!looksUnbuilt(positioned: 110))
+    }
+
+    @Test func test_preparedApps_firstTimeOnlyAndBounded() {
+        let apps = PreparedApps(maxPids: 2)
+        let launched = Date(timeIntervalSince1970: 1)
+        #expect(apps.insert(1, launched: launched))
+        #expect(!apps.insert(1, launched: launched))
+        // the same pid, another app: the system reused the number
+        #expect(apps.insert(1, launched: Date(timeIntervalSince1970: 2)))
+        #expect(apps.insert(3, launched: nil))
+        #expect(apps.insert(1, launched: launched))  // forgotten: only two are kept
+        // an app whose switch could not be written is tried again on the next read
+        apps.forget(1, launched: launched)
+        #expect(apps.insert(1, launched: launched))
+    }
+
     @MainActor @Test func test_traverseApp_pidZeroAndNegativeAreNotApps() {
         // kill(0, 0) and kill(-1, 0) succeed: they address process groups, not an app
         for pid: pid_t in [0, -1] { #expect(throws: TraversalError.self) { try traverseApp(pid: pid) } }

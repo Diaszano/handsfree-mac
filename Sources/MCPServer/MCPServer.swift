@@ -498,6 +498,10 @@ struct ToolResponse: Codable {
     var actionTarget: String?
     var actionNote: String?
 
+    // The menu tool: the path as the app titles it, and the items of a level when it listed instead of pressing
+    var menuPath: [String]?
+    var menuListing: String?
+
     // Elements whose only change is their position, when there are too many to list (see `maxListedMoves`)
     var movedCount: Int?
     // State changes of elements without a frame (items of closed menus), when there were any: not listed
@@ -1267,7 +1271,8 @@ func rankElementMatches(_ elements: [EnrichedElementData], search: String, role:
 /// The full JSON is written to a file; this summary contains just the key info + file path.
 func buildCompactSummary(
     toolName: String, params: CallTool.Parameters, toolResponse: ToolResponse, filepath: String?, fileSize: Int,
-    screenshotPath: String? = nil, writeError: String? = nil, fileText: String = "", waitNote: String? = nil
+    screenshotPath: String? = nil, writeError: String? = nil, fileText: String = "", waitNote: String? = nil,
+    screenshotNote: String? = nil
 ) -> String {
     var lines: [String] = []
 
@@ -1303,7 +1308,7 @@ func buildCompactSummary(
             let modified = toolResponse.diff?.modified.count ?? 0
             elementCount = added + removed + modified
         }
-        lines.append("elements: \(elementCount)")
+        if toolResponse.menuListing == nil { lines.append("elements: \(elementCount)") }
         if toolResponse.traversal?.stats.truncated == true {
             lines.append("truncated: the dump is incomplete (traversal hit its element or time cap)")
         }
@@ -1311,8 +1316,8 @@ func buildCompactSummary(
         lines.append(contentsOf: inline)
     }
     if let writeError = writeError { lines.append("file_error: \(writeError)") }
-    if let screenshotPath = screenshotPath {
-        lines.append("screenshot: \(screenshotPath)")
+    if let screenshot = screenshotPath ?? screenshotNote {
+        lines.append("screenshot: \(screenshot)")
     }
 
     // Errors if any
@@ -1415,6 +1420,16 @@ func buildCompactSummary(
         let target = (params.arguments?["ref"]?.stringValue).map { "#\(normalizeRef($0))" } ?? "element at (\(x),\(y))"
         summaryLine = "AX pressed \(target). \(diffSummary)"
 
+    case "handsfree_menu_and_traverse":
+        let path = toolResponse.menuPath ?? []
+        if let listing = toolResponse.menuListing {
+            let count = listing.isEmpty ? 0 : listing.split(separator: "\n").count
+            summaryLine =
+                path.isEmpty ? "Menu bar (\(count) items)" : "Menu: \(path.joined(separator: " > ")) (\(count) items)"
+        } else {
+            summaryLine = "Menu: \(path.joined(separator: " > ")). \(buildDiffSummary(toolResponse.diff))"
+        }
+
     case "handsfree_set_selected_and_traverse":
         let (x, y) = optionalPoint(from: params.arguments)
         let sel = params.arguments?["selected"]?.boolValue ?? true
@@ -1426,6 +1441,7 @@ func buildCompactSummary(
     }
 
     lines.append("summary: \(summaryLine)")
+    if toolResponse.method == nil, let note = toolResponse.actionNote { lines.append("note: \(note)") }
     if let method = toolResponse.method {
         lines.append("method: \(method)")
         let diff = toolResponse.diff
@@ -2143,8 +2159,16 @@ let serverInstructions = """
 
     Targets: prefer `ref`, the id at the end of a dump line (#e42 → ref: "e42"), in click, press_ax, set_value and set_selected. It names the element itself, wherever it has moved, and lasts while the element keeps appearing in reads; a stale ref is an error that asks for a new read. Otherwise use `element` to match by text, or pass x, y, w, h from the dump unchanged (the tool clicks the center). Never derive coordinates from the screenshot: its pixels are not screen coordinates.
 
+    Menus: handsfree_menu_and_traverse presses a menu bar item by `path`, e.g. ["File", "Export As", "PDF…"], without opening the menu on screen. A path that stops at a menu or submenu (or [] for the menu bar) lists its items with shortcuts instead. Titles are the app's own, in its language; a wrong one is an error that lists the available ones. An app in the background disables its document commands and may show stale titles: pressing such an item activates the app for that call, then gives the focus back.
+
     A click by `ref` or `element` goes through the accessibility API when the element takes AXPress, without taking the user's focus; the summary's `method:` line says ax-press or synthetic-click. If ax-press changed nothing, repeat with synthetic: true.
     """
+
+/// False for a menu listing, the one result that is not a read of the app's tree.
+func toolResponseIsTree(_ menuResult: MenuResult?) -> Bool {
+    if case .listed = menuResult { return false }
+    return true
+}
 
 /// Screenshots cost tokens to view and a subprocess to take, so they are opt-in except where they help most.
 func shouldCaptureScreenshot(toolName: String, requested: Bool?, isError: Bool) -> Bool {
@@ -2278,6 +2302,9 @@ func setupAndStartServer() async throws -> Server {
 
             // Set by the tools that act through the accessibility API alone
             var axRequest: AXRequest?
+            var menuPath: [String]?
+            var menuResult: MenuResult?
+            var menuActivates = false  // the item is disabled until the app is in front
 
             // A click on a named element: whether AXPress already did it, and what the summary says about it
             var axPressed = false
@@ -2557,6 +2584,18 @@ func setupAndStartServer() async throws -> Server {
                 options.pidForTraversal = reqPid
                 hasDiff = true
 
+            case menuTool.name:
+                guard let reqPid = pidForOptions else {
+                    throw MCPError.invalidParams("Missing required 'pid' for menu tool")
+                }
+                let path = try parseMenuPath(params.arguments?["path"])
+                menuPath = path
+                menuActivates = await Task { @MainActor in menuNeedsActivation(pid: reqPid, path: path) }.value
+                primaryAction = .traverseOnly
+                options.pidForTraversal = reqPid
+                options.traverseBefore = true
+                hasDiff = true
+
             case refreshTool.name:
                 guard let reqPid = pidForOptions else {
                     throw MCPError.invalidParams("Missing required 'pid' for refresh tool")
@@ -2574,7 +2613,9 @@ func setupAndStartServer() async throws -> Server {
             // --- Determine if this tool is disruptive (takes over input/focus) ---
             // An accessibility-only action posts no input: like a read, it leaves the user's focus alone
             let isDisruptive = takesOverInput(
-                isRefresh: params.name == refreshTool.name, accessibilityOnly: axRequest != nil, pressed: axPressed,
+                isRefresh: params.name == refreshTool.name,
+                accessibilityOnly: axRequest != nil || (menuPath != nil && !menuActivates),
+                pressed: axPressed,
                 chained: !additionalActions.isEmpty)
 
             // --- Save focus and cursor, and engage the input guard, before disruptive actions ---
@@ -2611,6 +2652,8 @@ func setupAndStartServer() async throws -> Server {
                     toolDesc = "AX-pressing element in app…"
                 case setSelectedTool.name:
                     toolDesc = "AX-selecting element in app…"
+                case menuTool.name:
+                    toolDesc = "Choosing a menu item…"
                 case dragTool.name:
                     toolDesc = "Dragging in app…"
                 case hoverTool.name:
@@ -2675,6 +2718,21 @@ func setupAndStartServer() async throws -> Server {
                 } catch let error as RefError {
                     throw MCPError.invalidParams(error.localizedDescription)
                 }
+            } else if let menuPath, let menuPid = options.pidForTraversal {
+                do {
+                    let result: MenuResult
+                    (actionResult, result) = try await runMenuRequest(
+                        pid: menuPid, path: menuPath, options: options, justActivated: menuActivates,
+                        isCancelled: { guardEngaged && InputGuard.shared.wasCancelled })
+                    menuResult = result
+                } catch let error as MenuError {
+                    throw MCPError.invalidParams(error.localizedDescription)
+                } catch let error as TraversalError {
+                    throw MCPError.invalidParams(error.localizedDescription)
+                }
+                if isDisruptive { try InputGuard.shared.throwIfCancelled() }
+                // A listing reads no tree: nothing to diff or to wait for
+                if case .listed = menuResult { (hasDiff, options.traverseBefore) = (false, false) }
             } else if additionalActions.isEmpty {
                 // Normal single-action path
                 actionResult = await runStep(
@@ -2728,7 +2786,7 @@ func setupAndStartServer() async throws -> Server {
 
             // --- Wait for content that loads after the action (the guard stays engaged meanwhile) ---
             var waitNote: String?
-            if let waitFor, !waitFor.isEmpty, actionResult.primaryActionError == nil,
+            if let waitFor, !waitFor.isEmpty, actionResult.primaryActionError == nil, toolResponseIsTree(menuResult),
                 let waitPid = options.pidForTraversal ?? actionResult.traversalPid ?? actionResult.openResult?.pid
             {
                 let onlyVisible = options.onlyVisibleElements
@@ -2779,6 +2837,23 @@ func setupAndStartServer() async throws -> Server {
             toolResponse.method = clickMethod
             toolResponse.actionTarget = clickTarget
             toolResponse.actionNote = clickNote
+            switch menuResult {
+            case .pressed(let note, let titles):
+                let activated =
+                    menuActivates
+                    ? "The item is disabled while the app is in the background, so the app was activated for this call."
+                    : nil
+                toolResponse.menuPath = titles
+                let notes = [activated, note].compactMap { $0 }
+                toolResponse.actionNote = notes.isEmpty ? nil : notes.joined(separator: " ")
+            case .listed(let entries, let titles):
+                (toolResponse.menuPath, toolResponse.menuListing) = (titles, menuListing(entries))
+                let isActive = options.pidForTraversal.map {
+                    NSRunningApplication(processIdentifier: $0)?.isActive == true
+                }
+                toolResponse.actionNote = menuListingNote(entries: entries, appIsActive: isActive ?? true)
+            case nil: break
+            }
 
             // --- Detect cross-app handoff ---
             // After diff-based actions, check if a different app became frontmost
@@ -2812,7 +2887,7 @@ func setupAndStartServer() async throws -> Server {
                     }
                 }
             }
-            let resultTextString = buildFlatTextResponse(toolResponse)
+            let resultTextString = toolResponse.menuListing ?? buildFlatTextResponse(toolResponse)
 
             // --- Determine if it was an error overall ---
             var isError =
@@ -2854,7 +2929,11 @@ func setupAndStartServer() async throws -> Server {
             let screenshotPid = toolResponse.appSwitchPid ?? toolResponse.traversalPid ?? options.pidForTraversal
             let wantsScreenshot = shouldCaptureScreenshot(
                 toolName: params.name, requested: includeScreenshot, isError: isError)
-            if wantsScreenshot, let pid = screenshotPid {
+            // Without the permission macOS hands back an empty image: say so instead (never ask: that opens a dialog)
+            let screenshotNote =
+                wantsScreenshot
+                ? screenRecordingNote(granted: CGPreflightScreenCaptureAccess(), app: hostApp()) : nil
+            if wantsScreenshot, screenshotNote == nil, let pid = screenshotPid {
                 screenshotPath = captureWindowScreenshot(
                     pid: pid, outputPath: screenshotFilepath, clickPoint: lastClickPoint,
                     traversalWindowBounds: toolResponse.windowBounds)
@@ -2863,7 +2942,7 @@ func setupAndStartServer() async throws -> Server {
             let summary = buildCompactSummary(
                 toolName: params.name, params: params, toolResponse: toolResponse, filepath: writtenPath,
                 fileSize: resultTextString.utf8.count, screenshotPath: screenshotPath, writeError: writeError,
-                fileText: resultTextString, waitNote: waitNote)
+                fileText: resultTextString, waitNote: waitNote, screenshotNote: screenshotNote)
             fputs("log: handler(CallTool): returning compact summary (\(summary.count) chars)\n", stderr)
 
             return .init(content: [.text(text: summary, annotations: nil, _meta: nil)], isError: isError)

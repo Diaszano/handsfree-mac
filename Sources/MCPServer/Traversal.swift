@@ -2,15 +2,15 @@ import AppKit
 import ApplicationServices
 
 enum TraversalError: Error, LocalizedError {
-    case accessibilityDenied
+    case accessibilityDenied(app: HostApp)
     case appNotFound(pid: pid_t)
     case appNotResponding(pid: pid_t)
 
     var errorDescription: String? {
         switch self {
-        case .accessibilityDenied:
+        case .accessibilityDenied(let app):
             return
-                "Accessibility access is denied. Please grant permissions in System Settings > Privacy & Security > Accessibility."
+                "Accessibility access is denied for \(app.subject). Grant it in System Settings > Privacy & Security > Accessibility, then restart \(app.isApp ? app.name : "that app")."
         case .appNotFound(let pid):
             return "No running application found with PID \(pid)."
         case .appNotResponding(let pid):
@@ -193,6 +193,122 @@ struct ElementAttributes {
 /// hitting a cap sets `stats.truncated`.
 @MainActor
 func traverseApp(pid: pid_t, onlyVisibleElements: Bool = false) throws -> ResponseData {
+    var response = try readAppTree(pid: pid, onlyVisibleElements: onlyVisibleElements)
+    // An Electron app can keep its tree nearly empty until asked for it: ask once per app and, only when this
+    // read came back nearly empty, wait for the tree. (Bruno's first read is already whole, so it never waits;
+    // read through AXChildren alone its window had 12 elements, then 189 about a second after the request.)
+    // Keyed by launch time too: the system reuses pids
+    let launched = NSRunningApplication(processIdentifier: pid)?.launchDate
+    let turnedOn = PreparedApps.shared.insert(pid, launched: launched) ? enableManualAccessibility(pid: pid) : false
+    if turnedOn == nil { PreparedApps.shared.forget(pid, launched: launched) }  // the write failed: try again next read
+    if turnedOn == true, looksUnbuilt(positioned: response.elements.filter({ $0.x != nil }).count) {
+        let deadline = Date().addingTimeInterval(3)
+        var counts = [response.elements.count]
+        while !treeSettled(counts: counts), Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.25)
+            response = try readAppTree(pid: pid, onlyVisibleElements: onlyVisibleElements)
+            counts.append(response.elements.count)
+        }
+        fputs("log: traverseApp: turned on AXManualAccessibility for PID \(pid), element counts \(counts)\n", stderr)
+    }
+    return response
+}
+
+/// The app macOS asks permissions for: the first regular app up the server's process chain (the terminal,
+/// the editor). Without one (tmux, a daemon) only the direct parent is known, which is a clue, not the answer.
+struct HostApp: Equatable {
+    let name: String
+    let isApp: Bool
+
+    var subject: String {
+        isApp ? "\"\(name)\"" : "the app that started this server (its parent process is \"\(name)\")"
+    }
+}
+
+func hostApp(ancestors: [(name: String, isRegularApp: Bool)]) -> HostApp {
+    if let app = ancestors.first(where: { $0.isRegularApp }) { return HostApp(name: app.name, isApp: true) }
+    return HostApp(name: ancestors.first?.name ?? "this process", isApp: false)
+}
+
+func hostApp() -> HostApp {
+    var ancestors: [(name: String, isRegularApp: Bool)] = []
+    var pid = getppid()
+    while pid > 1, ancestors.count < 20 {
+        var info = proc_bsdinfo()
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.size)) > 0 else { break }
+        let app = NSRunningApplication(processIdentifier: pid)
+        let name = withUnsafeBytes(of: info.pbi_name) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        ancestors.append((app?.localizedName ?? name, app?.activationPolicy == .regular))
+        pid = pid_t(info.pbi_ppid)
+    }
+    return hostApp(ancestors: ancestors)
+}
+
+/// What the summary says in place of a screenshot path when macOS would hand back an empty image.
+func screenRecordingNote(granted: Bool, app: HostApp) -> String? {
+    granted
+        ? nil
+        : "unavailable — Screen Recording is not granted to \(app.subject) (System Settings > Privacy & Security > Screen Recording; restart \(app.isApp ? app.subject : "that app") afterwards)"
+}
+
+/// True for a read with so few positioned elements that the window's content is probably not built yet.
+func looksUnbuilt(positioned: Int) -> Bool {
+    positioned <= 20
+}
+
+/// True once the tree grew past its first size and two reads in a row agree.
+func treeSettled(counts: [Int]) -> Bool {
+    guard let first = counts.first, let last = counts.last, counts.count >= 2 else { return false }
+    return last > first && counts[counts.count - 2] == last
+}
+
+/// The pids already asked for their full tree, oldest forgotten first (asking again is harmless).
+final class PreparedApps: @unchecked Sendable {
+    static let shared = PreparedApps(maxPids: 8)
+    private let maxPids: Int
+    private var apps: [String] = []
+    private let lock = NSLock()
+
+    init(maxPids: Int) { self.maxPids = maxPids }
+
+    private func key(_ pid: pid_t, _ launched: Date?) -> String {
+        "\(pid)@\(launched?.timeIntervalSince1970 ?? 0)"
+    }
+
+    /// True the first time an app (a pid and its launch time) is seen.
+    func insert(_ pid: pid_t, launched: Date?) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !apps.contains(key(pid, launched)) else { return false }
+        apps.append(key(pid, launched))
+        if apps.count > maxPids { apps.removeFirst() }
+        return true
+    }
+
+    func forget(_ pid: pid_t, launched: Date?) {
+        lock.lock()
+        defer { lock.unlock() }
+        apps.removeAll { $0 == key(pid, launched) }
+    }
+}
+
+/// Sets AXManualAccessibility on the app: true when it was turned on now. False when the app has no such
+/// attribute (every app that is not Electron) or already has it on: nothing to wait for. Nil when the write
+/// failed.
+@MainActor
+func enableManualAccessibility(pid: pid_t) -> Bool? {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 5.0)
+    let name = "AXManualAccessibility" as CFString
+    var settable: DarwinBoolean = false
+    guard AXUIElementIsAttributeSettable(app, name, &settable) == .success, settable.boolValue else { return false }
+    var current: CFTypeRef?
+    if AXUIElementCopyAttributeValue(app, name, &current) == .success, (current as? Bool) == true { return false }
+    return AXUIElementSetAttributeValue(app, name, kCFBooleanTrue) == .success ? true : nil
+}
+
+@MainActor
+private func readAppTree(pid: pid_t, onlyVisibleElements: Bool) throws -> ResponseData {
     let start = Date()
     // AppKit's list of running apps can miss a live app for a moment (seen in the live suite, about 1 run
     // in 4): the process table decides whether the app exists, AppKit only supplies the name
@@ -200,7 +316,7 @@ func traverseApp(pid: pid_t, onlyVisibleElements: Bool = false) throws -> Respon
     // pid > 0: kill(0, 0) and kill(-1, 0) address process groups and succeed
     guard runningApp != nil || (pid > 0 && kill(pid, 0) == 0) else { throw TraversalError.appNotFound(pid: pid) }
     guard AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) else {
-        throw TraversalError.accessibilityDenied
+        throw TraversalError.accessibilityDenied(app: hostApp())
     }
     let appElement = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(appElement, 5.0)

@@ -417,6 +417,134 @@ def watch_front(call):
     return result, seen
 
 
+def test_menu(client: MCPClient, pid: int) -> bool:
+    """Menu by path on the app under test (TextEdit), found by shortcut so the system language does not matter."""
+    section("Test: menu by path")
+    passed = True
+
+    def check(condition: bool, label: str):
+        nonlocal passed
+        (ok if condition else fail)(label)
+        passed = passed and condition
+
+    def menu(path):
+        return client.call_tool("handsfree_menu_and_traverse", {"pid": pid, "path": path})
+
+    def items(path) -> list:
+        result = menu(path)
+        return open(result.file).read().splitlines() if result.file and result.status == "success" else []
+
+    def with_shortcut(shortcut: str):
+        """(menu title, item title) of the item with this shortcut."""
+        for top in items([]):
+            top = top.removesuffix(" ▸")
+            for line in items([top]):
+                words = line.split(" ")
+                if shortcut in words[1:]:
+                    return top, " ".join(words[:words.index(shortcut, 1)])
+        return None
+
+    subprocess.run(["osascript", "-e", 'tell application "Finder" to activate'], check=True)
+    time.sleep(0.7)
+    front = frontmost_app()
+    result, seen = watch_front(lambda: menu([]))
+    bar = open(result.file).read().splitlines() if result.file else []
+    check(result.status == "success" and len(bar) >= 4 and "Menu bar (" in result.raw,
+          f"an empty path lists the menu bar ({len(bar)} menus)")
+    check(seen == {front}, f"listing leaves the front app alone (saw {sorted(seen)})")
+
+    def press_wrap():
+        """Presses TextEdit's Wrap to Page / Wrap to Window (⇧⌘W). A background app's menu is stale: the title
+        listed may be the other one, which the failed call (it activates the app) refreshes."""
+        for _ in range(2):
+            found = with_shortcut("⇧⌘W")
+            if not found:
+                return None, None, None
+            before = frontmost_app()
+            result = menu(list(found))
+            if "No menu item" not in result.raw:
+                break
+        return found, result, before
+
+    # A document command: disabled while the app is in the background, so this press activates the app
+    found, result, before = press_wrap()
+    if not found:
+        info("Skipped the press checks: no item with ⇧⌘W (not TextEdit?)")
+    else:
+        top, title = found
+        check(result.status == "success" and f"Menu: {top} > {title}." in result.raw,
+              f"pressing '{top} > {title}' succeeds ({result.raw.split('summary:')[-1][:80].strip()!r})")
+        check("the app was activated for this call" in result.raw and frontmost_app() == before,
+              f"a command disabled in the background activates the app, then gives the front back ({frontmost_app()})")
+        check(" added" in result.raw or " modified" in result.raw, "the item took effect: the window changed")
+        press_wrap()  # put the document back as it was
+        loose = menu([top.upper()])
+        check(loose.status == "success" and f"Menu: {top} (" in loose.raw,
+              "titles match ignoring case, and the summary spells them as the app does")
+
+    # An app-level command stays enabled in the background: pressed without activating anything
+    def checked_item():
+        for top in items([]):
+            top = top.removesuffix(" ▸")
+            for line in items([top]):
+                if line.endswith(" ✓"):
+                    return [top, line.removesuffix(" ✓")]
+        return None
+
+    toggle = checked_item()  # TextEdit: View > Use Dark Background for Windows
+    if toggle:
+        before = frontmost_app()
+        result, seen = watch_front(lambda: menu(toggle))
+        check(result.status == "success" and "activated" not in result.raw and seen == {before},
+              f"'{' > '.join(toggle)}' is pressed with the app in the background (saw {sorted(seen)})")
+        menu(toggle)  # toggle back
+    else:
+        info("Skipped the background press: no checked item")
+
+    apple = menu(["Apple"])
+    check(apple.status != "success" and not any(l.startswith("Apple") for l in bar),
+          "the Apple menu (Shut Down, Restart, Log Out) is out of reach")
+    missing = menu(["NoSuchMenu-zzz"])
+    check("No menu item 'NoSuchMenu-zzz' in the menu bar. Available:" in missing.raw, "a wrong title lists the available ones")
+    bad = client.call_tool("handsfree_menu_and_traverse", {"pid": pid, "path": "x"})
+    check("'path' must be an array of strings." in bad.raw, "a path that is not a list is an error")
+    return passed
+
+
+def test_electron(client: MCPClient) -> bool:
+    """The first read of an Electron app already has its window's content. Opens Bruno, when installed and not
+    already running (a running one may have been read before: nothing to prove), and quits it afterwards."""
+    section("Test: first read of an Electron app (Bruno)")
+    running = subprocess.run(["pgrep", "-x", "Bruno"], capture_output=True).returncode == 0
+    if not os.path.isdir("/Applications/Bruno.app") or running:
+        info("Skipped: needs Bruno installed and not running")
+        return True
+    subprocess.run(["open", "-g", "-a", "Bruno"], check=True)
+    try:
+        time.sleep(8)
+        pid = int(subprocess.run(["pgrep", "-x", "Bruno"], capture_output=True, text=True).stdout.split()[0])
+
+        def read():
+            start = time.time()
+            result = client.call_tool("handsfree_refresh_traversal", {"pid": pid})
+            framed = [l for l in open(result.file).read().splitlines() if " x:" in l] if result.file else []
+            return len(framed), time.time() - start
+
+        first, first_time = read()
+        second, second_time = read()
+        checks = [
+            (f"the first read has the window's content ({first} positioned elements in {first_time:.1f}s)",
+             first >= 50 and first_time < 3.5),
+            (f"the second read does not wait again ({second} elements in {second_time:.1f}s)",
+             second >= 50 and second_time < 2),
+        ]
+        for label, condition in checks:
+            (ok if condition else fail)(label)
+        return all(condition for _, condition in checks)
+    finally:
+        subprocess.run(["osascript", "-e", 'tell application "Bruno" to quit'])
+
+
 def test_refresh(client: MCPClient, pid: int) -> bool:
     section("Test: refresh_traversal")
     front_before = frontmost_app()
@@ -973,7 +1101,7 @@ def main():
     parser = argparse.ArgumentParser(description="MCP server test client")
     parser.add_argument("--test", choices=[
         "all", "tools", "open", "click", "refresh", "type", "press", "scroll", "cap", "visible",
-        "modifiers", "ax", "badmod", "paste", "apps", "drag", "hover", "browser",
+        "modifiers", "ax", "badmod", "paste", "apps", "menu", "drag", "hover", "browser", "electron",
     ], default="all", help="'browser' opens Safari and is not part of 'all'")
     parser.add_argument("--app", default="TextEdit",
                         help="App to open for tests (default: TextEdit)")
@@ -1043,7 +1171,7 @@ def main():
 
         for name, test in (
             ("modifiers", test_modifiers), ("ax", test_ax_tools), ("badmod", test_invalid_modifier),
-            ("paste", test_paste), ("apps", test_list_apps),
+            ("paste", test_paste), ("apps", test_list_apps), ("menu", test_menu),
             ("drag", test_drag), ("hover", test_hover),
         ):
             if args.test in ("all", name):
@@ -1051,6 +1179,9 @@ def main():
                     pid = test_open_app(client, args.app)
                 if pid:
                     results.append((name, test(client, pid)))
+
+        if args.test == "electron":
+            results.append(("electron", test_electron(client)))
 
         if args.test == "browser":
             results.append(("browser", test_browser(client)))

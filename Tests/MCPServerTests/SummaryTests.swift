@@ -110,6 +110,43 @@ struct SummaryTests {
             summary("handsfree_press_ax_and_traverse", ["x": 1, "y": 2]).contains("AX pressed element at (1,2)."))
     }
 
+    @Test func test_summary_screenshotNoteStandsInForThePath() {
+        let params = CallTool.Parameters(name: "handsfree_refresh_traversal", arguments: [:])
+        let summary = buildCompactSummary(
+            toolName: params.name, params: params, toolResponse: ToolResponse(), filepath: "/t/a.txt", fileSize: 1,
+            screenshotNote: "unavailable — why")
+        #expect(summary.contains("screenshot: unavailable — why"))
+    }
+
+    private func menuSummary(_ response: ToolResponse) -> String {
+        let params = CallTool.Parameters(name: "handsfree_menu_and_traverse", arguments: [:])
+        return buildCompactSummary(
+            toolName: params.name, params: params, toolResponse: response, filepath: "/t/a.txt", fileSize: 1,
+            fileText: response.menuListing ?? "")
+    }
+
+    @Test func test_summary_menuPressed() {
+        var response = ToolResponse()
+        response.menuPath = ["A", "B"]
+        response.diff = EnrichedTraversalDiff(added: [], removed: [], modified: [])
+        response.actionNote =
+            "AXPress returned AXError -25204; it may have taken effect. Check the diff before retrying."
+        let summary = menuSummary(response)
+        #expect(summary.contains("summary: Menu: A > B. No changes."))
+        #expect(summary.contains("note: AXPress returned AXError -25204"))
+    }
+
+    @Test func test_summary_menuListed() {
+        var response = ToolResponse()
+        response.menuPath = ["A"]
+        response.menuListing = "x ⌘X\ny ▸"
+        let summary = menuSummary(response)
+        #expect(summary.contains("summary: Menu: A (2 items)"))
+        #expect(summary.contains("x ⌘X") && !summary.contains("elements:"))
+        response.menuPath = []
+        #expect(menuSummary(response).contains("summary: Menu bar (2 items)"))
+    }
+
     private func clickSummary(_ response: ToolResponse, _ arguments: [String: Value]) -> String {
         let params = CallTool.Parameters(name: "handsfree_click_and_traverse", arguments: arguments)
         return buildCompactSummary(

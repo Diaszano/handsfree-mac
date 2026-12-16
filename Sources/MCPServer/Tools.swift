@@ -202,6 +202,23 @@ let setSelectedTool = Tool(
             required: ["pid"]))
 )
 
+let menuTool = Tool(
+    name: "handsfree_menu_and_traverse",
+    description:
+        "Presses a menu bar item by its path of titles, e.g. [\"File\", \"Export As\", \"PDF…\"], through accessibility: the menu never opens on screen, and the app is activated only when the item is disabled while the app sits in the background (the summary's note says so). A path that stops at a menu or submenu (or an empty path, for the menu bar) lists its items instead, with shortcut, ▸ submenu, ✓ checked and disabled. Titles must match (case and a trailing … are ignored); a wrong title is an error that lists the available ones.",
+    inputSchema: withCommonProperties(
+        schema(
+            [
+                "pid": pidProperty,
+                "path": .object([
+                    "type": .string("array"), "items": .object(["type": .string("string")]),
+                    "description": .string(
+                        "Menu titles from the menu bar down, in the app's language. [] lists the menu bar."),
+                ]),
+            ],
+            required: ["pid", "path"]))
+)
+
 let dragTool = Tool(
     name: "handsfree_drag_and_traverse",
     description: "Drags with the left button from one point to another: reorder, resize, move sliders, drop files.",
@@ -236,5 +253,5 @@ let refreshTool = Tool(
 let allTools = [
     openAppTool, listAppsTool, clickTool, typeTool, pressKeyTool, scrollTool, setValueTool, pressAXTool,
     setSelectedTool,
-    dragTool, hoverTool, refreshTool,
+    menuTool, dragTool, hoverTool, refreshTool,
 ]
