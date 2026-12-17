@@ -6,8 +6,8 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing release tag to rebuild and republish (e.g. v0.2.0)"
-        required: true
+        description: 'Existing release tag to rebuild and republish (e.g. v1.3.0); empty runs semantic-release'
+        required: false
         type: string
 
 permissions:
@@ -18,47 +18,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release-please:
-    name: Release Please
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    outputs:
-      release_created: ${{ steps.rp.outputs.release_created }}
-      tag: ${{ steps.rp.outputs.tag_name }}
-    steps:
-      - name: Generate release app token
-        id: app-token
-        uses: actions/create-github-app-token@v3
-        with:
-          client-id: ${{ vars.RELEASE_APP_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-
-      - id: rp
-        uses: googleapis/release-please-action@v5
-        with:
-          # App token so the release PR triggers CI and the merge re-triggers this workflow.
-          token: ${{ steps.app-token.outputs.token }}
-          config-file: release-please-config.json
-          manifest-file: .release-please-manifest.json
-
-      - name: Enable auto-merge on release PR
-        if: steps.rp.outputs.prs_created == 'true'
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          # Step env is evaluated even when `if` is false, and `pr` is empty on release runs.
-          PR: ${{ fromJSON(steps.rp.outputs.pr || '{}').number }}
-        run: gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --auto --squash
+  # No verify here: it needs macOS, and the publish job runs `make verify` before building
+  release:
+    if: ${{ !inputs.tag }}
+    uses: Diaszano/workflows/.github/workflows/release.yml@v2
+    secrets:
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 
   publish:
     name: Build, Upload & Publish Homebrew Formula
-    needs: release-please
-    if: always() && (needs.release-please.outputs.release_created == 'true' || github.event_name == 'workflow_dispatch')
+    needs: release
+    # Also runs without a new version when a tag is given by hand, to republish it
+    if: ${{ !cancelled() && (needs.release.outputs.released == 'true' || inputs.tag) }}
     runs-on: macos-latest
     timeout-minutes: 60
     permissions:
       contents: write
     env:
-      TAG: ${{ needs.release-please.outputs.tag || inputs.tag }}
+      TAG: ${{ inputs.tag || format('v{0}', needs.release.outputs.version) }}
       HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
     steps:
       - name: Require Homebrew tap credentials
@@ -72,7 +49,21 @@ jobs:
         with:
           ref: ${{ env.TAG }}
 
-      - uses: ./.github/actions/setup
+      - name: Select Xcode
+        run: |
+          XCODE="$(printf '%s\n' /Applications/Xcode*.app | sort -V | tail -n 1)"
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          echo "DEVELOPER_DIR=$XCODE/Contents/Developer" >> "$GITHUB_ENV"
+          xcodebuild -version
+          swift --version
+
+      - name: Setup project
+        uses: Diaszano/workflows/actions/setup@v2
+        with:
+          cache-paths: |
+            .build
+            ~/Library/Caches/org.swift.swiftpm
+          cache-key-files: Package.resolved
 
       - name: Verify before release
         run: make verify

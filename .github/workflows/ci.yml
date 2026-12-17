@@ -19,48 +19,13 @@ jobs:
   pr-checks:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      # Untrusted PR data goes through env, never straight into the shell script
-      - name: Validate branch name
-        env:
-          HEAD_REF: ${{ github.head_ref }}
-        run: ./scripts/verify-branch.sh "$HEAD_REF"
-
-      - name: Validate PR title
-        uses: amannn/action-semantic-pull-request@v6
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          types: |
-            feat
-            fix
-            docs
-            style
-            refactor
-            perf
-            test
-            build
-            ci
-            chore
-            revert
-          requireScope: false
-          subjectPattern: ^(?![A-Z]).+$
-          subjectPatternError: The subject should not start with an uppercase character.
-
-      - name: Validate commit messages
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: ./scripts/verify-commits.sh "$BASE_SHA" "$HEAD_SHA"
+      - name: Validate branch name, PR title and commits
+        uses: Diaszano/workflows/actions/pr-checks@v2
 
   quality:
     runs-on: macos-latest
@@ -69,20 +34,23 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
+      # Swift comes from the newest Xcode on the runner, not from mise
+      - name: Select Xcode
+        run: |
+          XCODE="$(printf '%s\n' /Applications/Xcode*.app | sort -V | tail -n 1)"
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          echo "DEVELOPER_DIR=$XCODE/Contents/Developer" >> "$GITHUB_ENV"
+          xcodebuild -version
+          swift --version
+
       - name: Setup project
-        uses: ./.github/actions/setup
+        uses: Diaszano/workflows/actions/setup@v2
+        with:
+          cache-paths: |
+            .build
+            ~/Library/Caches/org.swift.swiftpm
+          cache-key-files: Package.resolved
 
-      - name: Check formatting
-        run: make fmt-check
-
-      - name: Lint
-        run: make lint
-
-      - name: Lint workflows
-        run: make lint-actions
-
-      - name: Test
-        run: make test
-
-      - name: Build release binaries
-        run: make release
+      # The same task runs locally: fmt-check, lint, test and build of mise.toml
+      - name: Format, lint, test and build
+        run: mise run ci
