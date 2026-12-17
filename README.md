@@ -160,13 +160,14 @@ For the full, always up-to-date schemas see `llms.txt` or ask the server for its
 
 ## Development
 
-Requires Xcode and [mise](https://mise.jdx.dev), which pins the other dev tools (SwiftLint, actionlint) in `mise.toml`.
+Requires Xcode and [mise](https://mise.jdx.dev), which pins the other dev tools (SwiftLint, actionlint, ShellCheck) in `mise.toml`.
 
 ```bash
 mise install   # install pinned dev tools
 make hooks     # git hooks: pre-commit (branch name, swift-format, SwiftLint, actionlint), commit-msg, pre-push
 make fmt       # format Sources and Tests with swift-format
-make verify    # fmt-check + lint + lint-actions + test (what CI runs)
+make verify    # fmt-check + lint + lint-actions + test
+mise run ci    # what CI runs: the checks above plus a release build
 ```
 
 Use `python3 scripts/test_mcp.py` to exercise a freshly built server end to end.
@@ -187,7 +188,7 @@ These job ids are the check names required by the `main` ruleset; do not rename 
 
 ### Releases
 
-Releases are automated with [release-please](https://github.com/googleapis/release-please). Commits on `main` feed a release PR; merging it tags the version, uploads universal binaries to the GitHub release and updates the formula in [Diaszano/homebrew-tap](https://github.com/Diaszano/homebrew-tap). The workflows authenticate as a GitHub App, which needs the `RELEASE_APP_ID` repository variable and the `RELEASE_APP_PRIVATE_KEY` secret (plus `HOMEBREW_TAP_TOKEN` to publish the formula).
+Releases are automated with [semantic-release](https://semantic-release.gitbook.io/). Every push to `main` with a `feat`, `fix` or breaking commit bumps the version, commits the changelog as `chore(release): X [skip ci]`, tags it and creates the GitHub release; the workflow then uploads universal binaries to that release and updates the formula in [Diaszano/homebrew-tap](https://github.com/Diaszano/homebrew-tap). The workflows authenticate as a GitHub App, which needs the `RELEASE_APP_ID` repository variable and the `RELEASE_APP_PRIVATE_KEY` secret (plus `HOMEBREW_TAP_TOKEN` to publish the formula).
 
 ## Credits
 
