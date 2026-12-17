@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.3.1](https://github.com/Diaszano/handsfree-mac/compare/v1.3.0...v1.3.1) (2026-12-17)
+
+### Bug Fixes
+
+* **deps:** bump github.com/apple/swift-nio from 2.95.0 to 2.106.1 ([#28](https://github.com/Diaszano/handsfree-mac/issues/28)) ([b93bfe9](https://github.com/Diaszano/handsfree-mac/commit/b93bfe98a7521c470d5a230e1e04bbab9892f06c))
+
 ## [1.3.0](https://github.com/Diaszano/handsfree-mac/compare/v1.2.0...v1.3.0) (2026-12-16)
 
 
