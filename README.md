@@ -138,7 +138,7 @@ Every tool returns a compact summary with the path to a text dump of the accessi
 | `handsfree_hover_and_traverse` | Moves the pointer over `x`/`y` without clicking, to reveal tooltips and hover menus. |
 | `handsfree_refresh_traversal` | Only traverses the tree of the app identified by `pid`, with no action. |
 
-All tools except `handsfree_open_application_and_traverse`, `handsfree_list_apps` and `handsfree_clipboard` take the target `pid`.
+All tools except `handsfree_open_application_and_traverse`, `handsfree_list_apps` and `handsfree_clipboard` take the target `pid`. Calls that touch an app run one at a time, even when the client sends them together: a call with `waitFor` holds the next one until it ends.
 
 For element-based clicks, `requireUniqueMatch: true` rejects multiple matches, including matches outside the visible area. The error lists candidates in ranking order with their roles and coordinates. Choose one from that list and retry with coordinates, for example `{"pid": 123, "x": 100, "y": 200, "width": 80, "height": 30}`. This option cannot be used with coordinate clicks. When omitted, the existing ranking chooses the first match.
 
