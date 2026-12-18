@@ -1,5 +1,4 @@
 import AppKit
-import MacosUseSDK
 import Testing
 
 @testable import handsfree_mac

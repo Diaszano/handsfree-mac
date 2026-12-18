@@ -1,13 +1,11 @@
 import CoreGraphics
-import MacosUseSDK
 import Testing
 
 @testable import handsfree_mac
 
 struct BeforeStateTests {
     @MainActor @Test func test_runStep_failedOpenReportsOnlyTheOpenError() async {
-        var options = ActionOptions()
-        options.showAnimation = false
+        let options = ActionOptions()
         let outcome = await runStep(.open(identifier: "NoSuchApp-zzz"), options: options, before: false, after: true)
         #expect(outcome.primaryActionError != nil)
         #expect(outcome.traversalAfterError == nil)
@@ -19,7 +17,7 @@ struct BeforeStateTests {
         var options = ActionOptions(onlyVisibleElements: true, pidForTraversal: 42)
         options.delayAfterAction = 3
         let final = composedFinalOptions(from: options)
-        #expect(final.traverseAfter && !final.showAnimation)
+        #expect(final.traverseAfter)
         #expect(final.onlyVisibleElements)
         #expect(final.pidForTraversal == 42)
     }
@@ -30,7 +28,6 @@ struct BeforeStateTests {
         let step = composedStepOptions(from: options)
         #expect(step.delayAfterAction == 2)
         #expect(step.pidForTraversal == 42)
-        #expect(!step.showAnimation)
     }
 
     @Test func test_searchTraversalValid_whenPointInWindowAndUnmoved() {

@@ -7,7 +7,7 @@ import Testing
 struct KeyboardLayoutTests {
     @Test func test_resolveKeyName_translatesSingleCharacters() {
         #expect(resolveKeyName("/", lookup: { $0 == "/" ? 81 : nil }) == "081")
-        // "0" would be read by the SDK as the digit key
+        // "0" would be read as the digit key
         #expect(resolveKeyName("a", lookup: { _ in 0 }) == "000")
         #expect(resolveKeyName("?", lookup: { _ in nil }) == "?")
     }
