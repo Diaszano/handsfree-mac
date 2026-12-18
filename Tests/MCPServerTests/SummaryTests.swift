@@ -184,6 +184,16 @@ struct SummaryTests {
         #expect(!clickSummary(response, ["ref": "e42"]).contains("No change after AXPress"))
     }
 
+    @Test func test_summary_pidTypingWithoutChangeSuggestsActivate() {
+        var response = ToolResponse()
+        response.method = "pid-event"
+        let params = CallTool.Parameters(name: "handsfree_type_and_traverse", arguments: ["text": "hi"])
+        let summary = buildCompactSummary(
+            toolName: params.name, params: params, toolResponse: response, filepath: "/t/a.txt", fileSize: 1)
+        #expect(summary.contains("method: pid-event"))
+        #expect(summary.contains("repeat with activate: true"))
+    }
+
     @Test func test_summary_axPressWithUnlistedChangesHasNoHint() {
         var response = ToolResponse()
         response.diff = EnrichedTraversalDiff(added: [], removed: [], modified: [])

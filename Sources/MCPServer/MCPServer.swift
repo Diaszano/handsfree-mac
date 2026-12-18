@@ -1415,6 +1415,12 @@ func buildCompactSummary(
         let value = params.arguments?["value"]?.stringValue ?? ""
         let truncatedValue = truncate(value, maxLen: 40)
         let diffSummary = buildDiffSummary(toolResponse.diff)
+        } else if method == "pid-event", unchanged, toolResponse.movedCount == nil,
+            toolResponse.unlistedStateChanges == nil
+        {
+            lines.append(
+                "note: No change after typing in the background. If the text did not arrive, repeat with activate: true."
+            )
         summaryLine =
             "AX set value '\(truncatedValue)' \(refTarget(params.arguments) ?? "at (\(x),\(y))"). \(diffSummary)"
 
@@ -2129,6 +2135,8 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
                     else { return nil }
                     se.location = CGPoint(x: point.x, y: windowBounds.midY)
                     se.post(tap: .cghidEventTap)
+
+    handsfree_type_and_traverse with `text` alone (up to 200 characters, one line, no pressKey) types into the app's focused field without bringing the app to the front; the `method:` line says pid-event. A minimized window takes no text: if nothing changed, repeat with activate: true.
                     try? await Task.sleep(nanoseconds: 150_000_000)
                     if let fc = findElementByText(root: windowElement, text: text, viewport: windowBounds) {
                         fputs("log: scrollIntoViewIfNeeded: \"\(text)\" at \(fc) after \(step+step2) steps\n", stderr)
@@ -2289,6 +2297,7 @@ func setupAndStartServer() async throws -> Server {
                         stderr)
                     throw MCPError.invalidParams("PID value \(unwrappedPid) is out of range.")
                 }
+            var pidText: String?  // text posted straight to the app's process, which stays in the background
                 pidForOptions = convertedPid
             } else {
                 pidForOptions = nil
@@ -2483,11 +2492,20 @@ func setupAndStartServer() async throws -> Server {
                 }
                 let text = try getRequiredString(from: params.arguments, key: "text")
                 let paste = try getOptionalBool(from: params.arguments, key: "paste")
-                let input = await textInputAction(text, requested: paste)
-                primaryAction = .input(action: input.action)
-                if let restore = input.restore {
-                    pasteRestore = restore
-                    pressedWithModifiers = true
+                let activate = try getOptionalBool(from: params.arguments, key: "activate") ?? false
+                if typesByPid(
+                    text: text, paste: paste, pressKey: params.arguments?["pressKey"]?.stringValue, activate: activate)
+                {
+                    pidText = text
+                    clickMethod = "pid-event"
+                    primaryAction = .traverseOnly
+                } else {
+                    let input = await textInputAction(text, requested: paste)
+                    primaryAction = .input(action: input.action)
+                    if let restore = input.restore {
+                        pasteRestore = restore
+                        pressedWithModifiers = true
+                    }
                 }
                 options.pidForTraversal = reqPid
                 options.traverseBefore = true
@@ -2643,7 +2661,8 @@ func setupAndStartServer() async throws -> Server {
             // An accessibility-only action posts no input: like a read, it leaves the user's focus alone
             let isDisruptive = takesOverInput(
                 isRefresh: params.name == refreshTool.name,
-                accessibilityOnly: axRequest != nil || windowRequest != nil || (menuPath != nil && !menuActivates),
+                accessibilityOnly: axRequest != nil || windowRequest != nil || (menuPath != nil && !menuActivates)
+                    || pidText != nil,
                 pressed: axPressed,
                 chained: !additionalActions.isEmpty)
 
@@ -2690,6 +2709,17 @@ func setupAndStartServer() async throws -> Server {
                 default:
                     toolDesc = "Automating…"
                 }
+            if let text = pidText, let pid = pidForOptions {
+                let onlyVisible = options.onlyVisibleElements
+                searchTraversal = try await Task { @MainActor in
+                    try traverseApp(pid: pid, onlyVisibleElements: onlyVisible)
+                }.value
+                fputs("log: handler(CallTool): sending text to the process (content not logged)\n", stderr)
+                await typeText(text, toPid: pid)
+                let settle = clampedSeconds(options.delayAfterAction, default: 0.2, in: 0...10)
+                try? await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
+            }
+
                 InputGuard.shared.engage(message: "AI: \(toolDesc)")
                 guardEngaged = true
             }
