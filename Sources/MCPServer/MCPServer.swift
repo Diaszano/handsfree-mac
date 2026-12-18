@@ -3,7 +3,6 @@ import ApplicationServices  // For AXUIElement APIs (scroll-into-view, window bo
 import CoreGraphics  // Still needed for CGPoint, CGEventFlags
 import Foundation
 import MCP
-import MacosUseSDK  // <-- Import the SDK
 
 // --- Function to get arguments from MCP Value ---
 // Helper to extract typed values safely
@@ -123,65 +122,10 @@ func waitUntil(timeout: TimeInterval, pollNanoseconds: UInt64 = 20_000_000, _ co
     }
 }
 
-/// True for actions whose payload is user text (it may be a password).
+/// True for actions whose payload is user text (it may be a password): the log names the action, never the text.
 func carriesText(_ action: PrimaryAction) -> Bool {
-    guard case .input(let input) = action else { return false }
-    switch input {
-    case .type, .axSetValue: return true
-    default: return false
-    }
-}
-
-/// Runs `body` with stderr pointed at /dev/null. The SDK logs typed text and AX values verbatim and MCP
-/// clients keep the server's stderr on disk; without a spare descriptor `body` runs unsilenced.
-private let stderrSilenceLock = NSLock()
-private var stderrSilenceDepth = 0
-private var stderrSavedDescriptor: Int32 = -1
-
-/// Points stderr at /dev/null until the matching `restoreStderr()`. Counted, because tool calls can overlap:
-/// a second call saving "the current stderr" would save /dev/null and later restore it for good.
-func silenceStderr() {
-    stderrSilenceLock.lock()
-    defer { stderrSilenceLock.unlock() }
-    stderrSilenceDepth += 1
-    guard stderrSilenceDepth == 1 else { return }
-    fflush(stderr)
-    let saved = dup(STDERR_FILENO)
-    let null = open("/dev/null", O_WRONLY)
-    guard saved >= 0, null >= 0 else {
-        if saved >= 0 { close(saved) }
-        if null >= 0 { close(null) }
-        return
-    }
-    dup2(null, STDERR_FILENO)
-    close(null)
-    stderrSavedDescriptor = saved
-}
-
-func restoreStderr() {
-    stderrSilenceLock.lock()
-    defer { stderrSilenceLock.unlock() }
-    stderrSilenceDepth -= 1
-    guard stderrSilenceDepth == 0, stderrSavedDescriptor >= 0 else { return }
-    fflush(stderr)
-    dup2(stderrSavedDescriptor, STDERR_FILENO)
-    close(stderrSavedDescriptor)
-    stderrSavedDescriptor = -1
-}
-
-func withStderrSilenced<T>(_ body: () async -> T) async -> T {
-    silenceStderr()
-    let result = await body()
-    restoreStderr()
-    return result
-}
-
-/// `performAction`, keeping the text of type and set-value actions out of the log.
-@MainActor
-func runAction(_ action: PrimaryAction, options: ActionOptions) async -> ActionResult {
-    guard carriesText(action) else { return await performAction(action: action, optionsInput: options) }
-    fputs("log: handler(CallTool): sending text (content not logged)\n", stderr)
-    return await withStderrSilenced { await performAction(action: action, optionsInput: options) }
+    if case .input(.type) = action { return true }
+    return false
 }
 
 /// What one tool call produced: the reads before and after, and how the action went.
@@ -195,8 +139,29 @@ struct ActionOutcome: Sendable {
     var traversalAfterError: String?
 }
 
-/// Reads the tree (when asked), runs the action through the SDK, reads again (when asked). The SDK only opens
-/// the app or posts the input: its own reads activate the app and keep no element references.
+/// Opens the app or posts the input, then gives the app `delayAfterAction` to react.
+@MainActor
+func runAction(_ action: PrimaryAction, options: ActionOptions) async -> ActionOutcome {
+    var outcome = ActionOutcome()
+    do {
+        switch action {
+        case .open(let identifier): outcome.openResult = try await openApplication(identifier: identifier)
+        case .input(let input):
+            if carriesText(action) { fputs("log: handler(CallTool): sending text (content not logged)\n", stderr) }
+            try runInput(input)
+        case .traverseOnly: return outcome
+        }
+    } catch {
+        outcome.primaryActionError = error.localizedDescription
+        return outcome
+    }
+    if options.delayAfterAction > 0 {
+        try? await Task.sleep(nanoseconds: UInt64(options.delayAfterAction * 1_000_000_000))
+    }
+    return outcome
+}
+
+/// Reads the tree (when asked), opens the app or posts the input, reads again (when asked).
 @MainActor
 func runStep(_ action: PrimaryAction, options: ActionOptions, before: Bool, after: Bool) async -> ActionOutcome {
     var outcome = ActionOutcome()
@@ -211,11 +176,7 @@ func runStep(_ action: PrimaryAction, options: ActionOptions, before: Bool, afte
     if before { (outcome.traversalBefore, outcome.traversalBeforeError) = read(options.pidForTraversal) }
     if case .traverseOnly = action {
     } else {
-        var inputOptions = options
-        inputOptions.traverseBefore = false
-        inputOptions.traverseAfter = false
-        inputOptions.showDiff = false
-        let result = await runAction(action, options: inputOptions)
+        let result = await runAction(action, options: options)
         outcome.openResult = result.openResult
         outcome.primaryActionError = result.primaryActionError
     }
@@ -341,14 +302,10 @@ private func performAX(_ request: AXRequest, on target: AXUIElement?) -> String?
         }
     }
     guard let point = request.point else { return "No target" }
-    // Straight to the SDK's AX functions: its performAction would activate the app first
     do {
         switch request.operation {
         case .press: try pressAccessibilityElement(pid: request.pid, at: point)
         case .setValue(let value):
-            // The SDK logs the value it writes
-            silenceStderr()
-            defer { restoreStderr() }
             try setAccessibilityValue(pid: request.pid, at: point, value: value)
         case .setSelected(let selected): try setAccessibilitySelected(pid: request.pid, at: point, selected: selected)
         }
@@ -1213,7 +1170,7 @@ func buildToolResponse(
 
 /// Options for the chained type/press steps of a composed call: no traversal, but the caller's delay applies.
 func composedStepOptions(from options: ActionOptions) -> ActionOptions {
-    var step = ActionOptions(showAnimation: false)
+    var step = ActionOptions()
     step.pidForTraversal = options.pidForTraversal
     step.delayAfterAction = options.delayAfterAction
     return step
@@ -1221,8 +1178,7 @@ func composedStepOptions(from options: ActionOptions) -> ActionOptions {
 
 /// Options for the final traversal of a composed call; it must see the same elements as the before-state.
 func composedFinalOptions(from options: ActionOptions) -> ActionOptions {
-    var final = ActionOptions(
-        traverseAfter: true, onlyVisibleElements: options.onlyVisibleElements, showAnimation: false)
+    var final = ActionOptions(traverseAfter: true, onlyVisibleElements: options.onlyVisibleElements)
     final.pidForTraversal = options.pidForTraversal
     return final
 }
@@ -1415,12 +1371,6 @@ func buildCompactSummary(
         let value = params.arguments?["value"]?.stringValue ?? ""
         let truncatedValue = truncate(value, maxLen: 40)
         let diffSummary = buildDiffSummary(toolResponse.diff)
-        } else if method == "pid-event", unchanged, toolResponse.movedCount == nil,
-            toolResponse.unlistedStateChanges == nil
-        {
-            lines.append(
-                "note: No change after typing in the background. If the text did not arrive, repeat with activate: true."
-            )
         summaryLine =
             "AX set value '\(truncatedValue)' \(refTarget(params.arguments) ?? "at (\(x),\(y))"). \(diffSummary)"
 
@@ -1465,6 +1415,12 @@ func buildCompactSummary(
             toolResponse.unlistedStateChanges == nil
         {
             lines.append("note: No change after AXPress. If the click had no effect, repeat with synthetic: true.")
+        } else if method == "pid-event", unchanged, toolResponse.movedCount == nil,
+            toolResponse.unlistedStateChanges == nil
+        {
+            lines.append(
+                "note: No change after typing in the background. If the text did not arrive, repeat with activate: true."
+            )
         }
     }
 
@@ -2135,8 +2091,6 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
                     else { return nil }
                     se.location = CGPoint(x: point.x, y: windowBounds.midY)
                     se.post(tap: .cghidEventTap)
-
-    handsfree_type_and_traverse with `text` alone (up to 200 characters, one line, no pressKey) types into the app's focused field without bringing the app to the front; the `method:` line says pid-event. A minimized window takes no text: if nothing changed, repeat with activate: true.
                     try? await Task.sleep(nanoseconds: 150_000_000)
                     if let fc = findElementByText(root: windowElement, text: text, viewport: windowBounds) {
                         fputs("log: scrollIntoViewIfNeeded: \"\(text)\" at \(fc) after \(step+step2) steps\n", stderr)
@@ -2181,6 +2135,8 @@ let serverInstructions = """
     Clipboard: handsfree_clipboard reads the clipboard's text (action: "read") or replaces it (action: "write", text). Read it only when the task needs what the user copied. Content its source marked as confidential, as password managers do, is not read. A write discards what the user had copied.
 
     A click by `ref` or `element` goes through the accessibility API when the element takes AXPress, without taking the user's focus; the summary's `method:` line says ax-press or synthetic-click. If ax-press changed nothing, repeat with synthetic: true.
+
+    handsfree_type_and_traverse with `text` alone (up to 200 characters, one line, no pressKey) types into the app's focused field without bringing the app to the front; the `method:` line says pid-event. A minimized window takes no text: if nothing changed, repeat with activate: true.
     """
 
 /// False for a menu listing, the one result that is not a read of the app's tree.
@@ -2221,7 +2177,7 @@ func setupAndStartServer() async throws -> Server {
     }
     fputs("log: setupAndStartServer: registered ListTools handler.\n", stderr)
 
-    // --- UPDATED CallTool Handler (Direct SDK Call) ---
+    // --- CallTool Handler ---
     await server.withMethodHandler(CallTool.self) { params in
         fputs("log: handler(CallTool): received request for tool: \(params.name).\n", stderr)
         fputs("log: handler(CallTool): argument keys: \(params.arguments?.keys.sorted() ?? [])\n", stderr)
@@ -2282,10 +2238,10 @@ func setupAndStartServer() async throws -> Server {
             var clickRight = false
             var lastClickPoint: CGPoint?  // Track click location for screenshot annotation
             // MCP tools should return the tree by default, no visual highlighting
-            var options = ActionOptions(traverseAfter: true, showAnimation: false)
+            var options = ActionOptions(traverseAfter: true)
 
             // PID is required for click, type, press, refresh
-            // Optional only for open (where SDK finds it)
+            // Optional only for open (which finds it)
             let pidOptionalInt = try getOptionalInt(from: params.arguments, key: "pid")
 
             // Convert Int? to pid_t?
@@ -2297,7 +2253,6 @@ func setupAndStartServer() async throws -> Server {
                         stderr)
                     throw MCPError.invalidParams("PID value \(unwrappedPid) is out of range.")
                 }
-            var pidText: String?  // text posted straight to the app's process, which stays in the background
                 pidForOptions = convertedPid
             } else {
                 pidForOptions = nil
@@ -2309,7 +2264,6 @@ func setupAndStartServer() async throws -> Server {
             options.delayAfterAction =
                 try getOptionalDouble(from: params.arguments, key: "delayAfterAction") ?? options.delayAfterAction
 
-            options = options.validated()
             fputs("log: handler(CallTool): constructed ActionOptions: \(options)\n", stderr)
 
             // nil = default policy (see shouldCaptureScreenshot); parsed before any action so a bad value fails the call
@@ -2341,8 +2295,9 @@ func setupAndStartServer() async throws -> Server {
             var clickTarget: String?
             var clickNote: String?
 
-            // A drag is posted by the server itself (the SDK has none), after the app is activated
+            // A drag is posted by the server itself after the app is activated
             var dragRequest: (from: CGPoint, to: CGPoint, duration: Double)?
+            var pidText: String?  // text posted straight to the app's process, which stays in the background
 
             switch params.name {
             case openAppTool.name:
@@ -2709,17 +2664,6 @@ func setupAndStartServer() async throws -> Server {
                 default:
                     toolDesc = "Automating…"
                 }
-            if let text = pidText, let pid = pidForOptions {
-                let onlyVisible = options.onlyVisibleElements
-                searchTraversal = try await Task { @MainActor in
-                    try traverseApp(pid: pid, onlyVisibleElements: onlyVisible)
-                }.value
-                fputs("log: handler(CallTool): sending text to the process (content not logged)\n", stderr)
-                await typeText(text, toPid: pid)
-                let settle = clampedSeconds(options.delayAfterAction, default: 0.2, in: 0...10)
-                try? await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
-            }
-
                 InputGuard.shared.engage(message: "AI: \(toolDesc)")
                 guardEngaged = true
             }
@@ -2765,10 +2709,21 @@ func setupAndStartServer() async throws -> Server {
                 try InputGuard.shared.throwIfCancelled()
             }
 
+            if let text = pidText, let pid = pidForOptions {
+                let onlyVisible = options.onlyVisibleElements
+                searchTraversal = try await Task { @MainActor in
+                    try traverseApp(pid: pid, onlyVisibleElements: onlyVisible)
+                }.value
+                fputs("log: handler(CallTool): sending text to the process (content not logged)\n", stderr)
+                await typeText(text, toPid: pid)
+                let settle = clampedSeconds(options.delayAfterAction, default: 0.2, in: 0...10)
+                try? await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
+            }
+
             // Composed mode clears hasDiff, but app-switch detection still applies to every input action
             let isInputAction = hasDiff
 
-            // --- Execute the Action using MacosUseSDK ---
+            // --- Execute the Action ---
             if searchTraversal != nil { options.traverseBefore = false }
             var actionResult: ActionOutcome
             if let axRequest {

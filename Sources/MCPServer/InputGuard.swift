@@ -135,7 +135,7 @@ final class InputGuard: @unchecked Sendable {
         sourcePID == Int64(ownPID)
     }
 
-    /// The tap is served by its own thread: the SDK blocks the main thread (usleep between posted events), and a
+    /// The tap is served by its own thread: posting input blocks the main thread (usleep between posted events), and a
     /// tap waiting on a blocked run loop is disabled by the system and cannot see Esc until the action ends.
     /// True while the engagement that started a tap thread or watchdog is still the current one.
     static func tapStillWanted(engaged: Bool, generation: Int, startedFor: Int) -> Bool {

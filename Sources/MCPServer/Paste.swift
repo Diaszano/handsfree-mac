@@ -1,5 +1,4 @@
 import AppKit
-import MacosUseSDK
 
 /// Typing costs about 30 ms per character; above this length the text goes through the clipboard instead.
 let pasteThreshold = 200

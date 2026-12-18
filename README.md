@@ -1,6 +1,6 @@
 # handsfree-mac
 
-Model Context Protocol (MCP) server in Swift that lets AI assistants control any macOS application through the native Accessibility APIs (`AXUIElement`, `CGEvent`), built on top of [`MacosUseSDK`](https://github.com/mediar-ai/MacosUseSDK).
+Model Context Protocol (MCP) server in Swift that lets AI assistants control any macOS application through the native Accessibility APIs (`AXUIElement`, `CGEvent`).
 
 Use it with Claude Desktop, Claude Code, Cursor or any other MCP client. The server talks MCP over standard input/output (`stdio`).
 
@@ -192,7 +192,7 @@ Releases are automated with [semantic-release](https://semantic-release.gitbook.
 
 ## Credits
 
-Originally forked from [mediar-ai/mcp-server-macos-use](https://github.com/mediar-ai/mcp-server-macos-use). Automation primitives come from [`MacosUseSDK`](https://github.com/mediar-ai/MacosUseSDK).
+Originally forked from [mediar-ai/mcp-server-macos-use](https://github.com/mediar-ai/mcp-server-macos-use). The input, app opening and point-based accessibility code is adapted from [`MacosUseSDK`](https://github.com/mediar-ai/MacosUseSDK) (MIT, see `LICENSES/MacosUseSDK.txt`).
 
 ## License
 
