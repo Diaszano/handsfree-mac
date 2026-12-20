@@ -346,7 +346,6 @@ func activateApp(pid: pid_t) async {
     _ = await waitUntil(timeout: 0.5) { runningApp.isActive }
 }
 
-// --- NEW Helper to parse modifier flags ---
 func parseFlags(from value: Value?) throws -> CGEventFlags {
     guard let value, !value.isNull else { return [] }
     guard let arrayValue = value.arrayValue else {
@@ -872,11 +871,6 @@ struct TextIndex {
         }
         return nil
     }
-}
-
-/// Text for a container element (AXRow, AXCell): see `TextIndex`. Build the index once when looking up many.
-func findTextForElement(_ element: ElementData, in traversal: ResponseData?) -> String? {
-    TextIndex(traversal).text(for: element)
 }
 
 /// Returns true if the role represents a scroll-bar component (noise in diffs).
@@ -2971,9 +2965,6 @@ struct MCPServer {
     // Main entry point - Async
     static func main() async {
 
-        // Configure logging if needed (optional)
-        // LoggingSystem.bootstrap { label in MultiplexLogHandler([...]) }
-
         let server: Server
         do {
             if (try? prepareOutputDirectory(responseOutputDir)) != nil {
@@ -2988,8 +2979,7 @@ struct MCPServer {
             if let mcpError = error as? MCPError {
                 fputs("error: main: MCPError details: \(mcpError.localizedDescription)\n", stderr)
             }
-            // Consider more specific exit codes if useful
-            exit(1)  // Exit with error code
+            exit(1)
         }
 
         exit(0)  // Exit cleanly

@@ -27,9 +27,7 @@ class HandsfreeMac < Formula
   depends_on macos: :ventura
 
   def install
-    # The server finds screenshot-helper next to argv[0], so both live in libexec behind an absolute-path wrapper.
-    libexec.install "handsfree-mac", "screenshot-helper"
-    bin.write_exec_script libexec/"handsfree-mac"
+    bin.install "handsfree-mac", "screenshot-helper"
   end
 
   def caveats
@@ -40,7 +38,7 @@ class HandsfreeMac < Formula
   end
 
   test do
-    assert_path_exists libexec/"screenshot-helper"
+    assert_path_exists bin/"screenshot-helper"
   end
 end
 EOF
