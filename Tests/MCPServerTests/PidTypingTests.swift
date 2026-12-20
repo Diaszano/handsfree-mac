@@ -17,6 +17,13 @@ struct PidTypingTests {
         #expect(!typesByPid(text: "a\tb", paste: nil, pressKey: nil, activate: false))
     }
 
+    @Test func test_keyEvents_downThenUpBothCarryTheFlags() {
+        let events = keyEvents(code: 0, flags: .maskCommand, source: nil)
+        #expect(events.map(\.type) == [.keyDown, .keyUp])
+        #expect(events.allSatisfy { $0.flags.contains(.maskCommand) })
+        #expect(events.allSatisfy { $0.getIntegerValueField(.keyboardEventKeycode) == 0 })
+    }
+
     @Test func test_typingEvents_downAndUpPerCharacterWithoutModifiers() {
         let events = typingEvents(for: "aé👍", source: nil)
         #expect(events.map(\.type) == [.keyDown, .keyUp, .keyDown, .keyUp, .keyDown, .keyUp])

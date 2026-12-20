@@ -58,6 +58,7 @@ Presses a keyboard key with optional modifiers.
 - `pid` (number, required): Process ID of the target application
 - `keyName` (string, required): Key name (e.g. "Return", "Escape", "Tab", "up", "down", "Delete", "a", "B"). Case-insensitive for special keys
 - `modifierFlags` (array of strings, optional): Modifier keys to hold. Valid values: CapsLock, Shift, Control, Option, Command, Function, NumericPad, Help. An unknown modifier is an error; the key is not pressed. One-character key names are resolved on the current keyboard layout
+- `background` (boolean, optional): Post the key to the app's process without bringing it to the front (`method: pid-event`). Few apps take it: Chrome does; TextEdit, Safari and System Settings ignore shortcuts, though plain keys arrive. If nothing changed, repeat without it
 
 ### 5. handsfree_scroll_and_traverse
 
