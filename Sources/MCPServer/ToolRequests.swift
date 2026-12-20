@@ -21,6 +21,8 @@ struct CallPlan {
     var dragRequest: (from: CGPoint, to: CGPoint, duration: Double)?
     /// Text posted straight to the app's process, which stays in the background.
     var pidText: String?
+    /// A key posted straight to the app's process, which stays in the background.
+    var pidKey: (code: CGKeyCode, flags: CGEventFlags)?
     /// Text the call enters through the front app, typed or pasted. Not yet on the clipboard: `textInputAction`
     /// decides and writes it, once every argument has been checked.
     var textEntry: (text: String, paste: Bool?)?
@@ -68,7 +70,15 @@ func planPressKey(_ args: [String: Value]?, pid: pid_t?) throws -> CallPlan {
     let pid = try requirePid(pid, for: "press key")
     let keyName = try getRequiredString(from: args, key: "keyName")
     let flags = try parseFlags(from: args?["modifierFlags"])
-    var plan = actingPlan(.input(action: .press(keyName: resolveKeyName(keyName), flags: flags)), pid: pid)
+    let resolved = resolveKeyName(keyName)
+    if try getOptionalBool(from: args, key: "background") ?? false {
+        guard let code = keyCode(named: resolved) else { throw MCPError.invalidParams("Unknown key name: \(keyName)") }
+        var plan = actingPlan(.traverseOnly, pid: pid)
+        plan.pidKey = (code, flags)
+        plan.method = "pid-event"
+        return plan
+    }
+    var plan = actingPlan(.input(action: .press(keyName: resolved, flags: flags)), pid: pid)
     plan.pressedWithModifiers = !flags.isEmpty
     return plan
 }

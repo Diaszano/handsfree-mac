@@ -87,6 +87,20 @@ struct ToolRequestsTests {
         #expect(plan.pressedWithModifiers)
     }
 
+    @MainActor @Test func test_planPressKey_backgroundPostsToTheProcess() throws {
+        let plan = try planPressKey(["keyName": "a", "modifierFlags": ["Command"], "background": true], pid: 42)
+        #expect(plan.pidKey?.code == 0)
+        #expect(plan.pidKey?.flags.contains(.maskCommand) == true)
+        #expect(plan.method == "pid-event")
+        #expect(!plan.pressedWithModifiers)  // nothing is held globally: there is nothing to release
+        #expect(try planPressKey(["keyName": "a"], pid: 42).pidKey == nil)
+        #expect(try planPressKey(["keyName": "a", "background": false], pid: 42).pidKey == nil)
+    }
+
+    @MainActor @Test func test_planPressKey_backgroundWithAnUnknownKeyIsAnError() {
+        #expect(throws: MCPError.self) { try planPressKey(["keyName": "NoSuchKey", "background": true], pid: 42) }
+    }
+
     @MainActor @Test func test_planPressKey_unknownModifierIsAnError() {
         #expect(throws: MCPError.self) { try planPressKey(["keyName": "a", "modifierFlags": ["Hyper"]], pid: 42) }
     }

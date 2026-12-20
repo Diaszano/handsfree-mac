@@ -171,6 +171,10 @@ let pressKeyTool = Tool(
                     "Key to press, e.g. Return, Escape, Tab, up, down, left, right, PageUp, PageDown, Home, End, Delete, a, B. Special keys are case-insensitive."
                 ),
                 "modifierFlags": modifiersProperty("during the key press"),
+                "background": property(
+                    "boolean",
+                    "Optional. true posts the key to the app's process without bringing it to the front (`method: pid-event`). Few apps take it (Chrome does; TextEdit, Safari and System Settings ignore shortcuts): if nothing changed, repeat without it."
+                ),
             ], required: ["pid", "keyName"])),
     annotations: actsOnApp
 )

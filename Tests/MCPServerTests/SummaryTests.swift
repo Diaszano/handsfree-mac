@@ -194,6 +194,17 @@ struct SummaryTests {
         #expect(summary.contains("repeat with activate: true"))
     }
 
+    @Test func test_summary_backgroundKeyWithoutChangeSuggestsRepeatingWithoutIt() {
+        var response = ToolResponse()
+        response.method = "pid-event"
+        let params = CallTool.Parameters(
+            name: "handsfree_press_key_and_traverse", arguments: ["keyName": "a", "background": true])
+        let summary = buildCompactSummary(
+            toolName: params.name, params: params, toolResponse: response, filepath: "/t/a.txt", fileSize: 1)
+        #expect(summary.contains("repeat without background"))
+        #expect(!summary.contains("activate: true"))
+    }
+
     @Test func test_summary_axPressWithUnlistedChangesHasNoHint() {
         var response = ToolResponse()
         response.diff = EnrichedTraversalDiff(added: [], removed: [], modified: [])

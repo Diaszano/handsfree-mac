@@ -1444,7 +1444,9 @@ func buildCompactSummary(
             toolResponse.unlistedStateChanges == nil
         {
             lines.append(
-                "note: No change after typing in the background. If the text did not arrive, repeat with activate: true."
+                toolName == pressKeyTool.name
+                    ? "note: No change after pressing the key in the background. Most apps ignore shortcuts there: repeat without background."
+                    : "note: No change after typing in the background. If the text did not arrive, repeat with activate: true."
             )
         }
     }
@@ -2361,6 +2363,7 @@ func setupAndStartServer() async throws -> Server {
             // A drag is posted by the server itself after the app is activated
             var dragRequest: (from: CGPoint, to: CGPoint, duration: Double)?
             var pidText: String?  // text posted straight to the app's process, which stays in the background
+            var pidKey: (code: CGKeyCode, flags: CGEventFlags)?  // a key posted the same way
 
             /// Takes what a `plan…` function read from the arguments as this call's state.
             func adopt(_ plan: CallPlan) {
@@ -2375,6 +2378,7 @@ func setupAndStartServer() async throws -> Server {
                 menuPath = plan.menuPath
                 dragRequest = plan.dragRequest
                 pidText = plan.pidText
+                pidKey = plan.pidKey
                 clickMethod = plan.method
                 additionalActions = plan.additionalActions
             }
@@ -2552,7 +2556,7 @@ func setupAndStartServer() async throws -> Server {
             let isDisruptive = takesOverInput(
                 isRefresh: params.name == refreshTool.name,
                 accessibilityOnly: axRequest != nil || windowRequest != nil || (menuPath != nil && !menuActivates)
-                    || pidText != nil,
+                    || pidText != nil || pidKey != nil,
                 pressed: axPressed,
                 chained: !additionalActions.isEmpty)
 
@@ -2658,6 +2662,17 @@ func setupAndStartServer() async throws -> Server {
                 }.value
                 fputs("log: handler(CallTool): sending text to the process (content not logged)\n", stderr)
                 await typeText(text, toPid: pid)
+                let settle = clampedSeconds(options.delayAfterAction, default: 0.2, in: 0...10)
+                try? await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
+            }
+
+            if let key = pidKey, let pid = pidForOptions {
+                let onlyVisible = options.onlyVisibleElements
+                searchTraversal = try await Task { @MainActor in
+                    try traverseApp(pid: pid, onlyVisibleElements: onlyVisible)
+                }.value
+                fputs("log: handler(CallTool): sending a key to the process\n", stderr)
+                await pressKey(code: key.code, flags: key.flags, toPid: pid)
                 let settle = clampedSeconds(options.delayAfterAction, default: 0.2, in: 0...10)
                 try? await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
             }
