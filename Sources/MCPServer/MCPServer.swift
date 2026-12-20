@@ -1742,8 +1742,24 @@ func pruneResponseFiles(in dir: String, olderThan age: TimeInterval, now: Date =
 /// Walk the AX tree to find an element whose frame contains the given point.
 /// Returns the deepest (smallest) match. Always recurses into children since
 /// scroll area content may extend beyond the parent's visible frame.
-func findAXElementAtPoint(root: AXUIElement, point: CGPoint, maxDepth: Int = 25) -> AXUIElement? {
-    guard maxDepth > 0 else { return nil }
+/// How much of an app's tree one walk may visit: every element once, up to `limit` of them. Walks of a tree an
+/// app builds as it likes (a cycle, a huge list) must end, as the main read does with its own caps.
+final class WalkBudget {
+    private var seen = Set<AXUIElement>()
+    private let limit: Int
+    init(limit: Int = 4000) { self.limit = limit }
+
+    /// False for an element already visited or once the limit is spent.
+    func visit(_ element: AXUIElement) -> Bool {
+        guard seen.count < limit else { return false }
+        return seen.insert(element).inserted
+    }
+}
+
+func findAXElementAtPoint(
+    root: AXUIElement, point: CGPoint, maxDepth: Int = 25, budget: WalkBudget = WalkBudget()
+) -> AXUIElement? {
+    guard maxDepth > 0, budget.visit(root) else { return nil }
 
     var posRef: CFTypeRef?
     var sizeRef: CFTypeRef?
@@ -1764,7 +1780,7 @@ func findAXElementAtPoint(root: AXUIElement, point: CGPoint, maxDepth: Int = 25)
         let children = childrenRef as? [AXUIElement]
     {
         for child in children {
-            if let found = findAXElementAtPoint(root: child, point: point, maxDepth: maxDepth - 1) {
+            if let found = findAXElementAtPoint(root: child, point: point, maxDepth: maxDepth - 1, budget: budget) {
                 return found
             }
         }
@@ -1774,7 +1790,7 @@ func findAXElementAtPoint(root: AXUIElement, point: CGPoint, maxDepth: Int = 25)
 
 /// Get the text (AXValue or AXTitle) of an AX element.
 /// If the element itself has no text, search its children (e.g. AXRow -> AXCell -> AXStaticText).
-func getAXElementText(_ element: AXUIElement, searchChildren: Bool = true) -> String? {
+func getAXElementText(_ element: AXUIElement, searchChildren: Bool = true, maxDepth: Int = 4) -> String? {
     var valueRef: CFTypeRef?
     if AXUIElementCopyAttributeValue(element, "AXValue" as CFString, &valueRef) == .success,
         let str = valueRef as? String, !str.isEmpty
@@ -1787,13 +1803,13 @@ func getAXElementText(_ element: AXUIElement, searchChildren: Bool = true) -> St
         return str
     }
     // For container elements (AXRow, AXCell), check children for text
-    if searchChildren {
+    if searchChildren, maxDepth > 0 {
         var childrenRef: CFTypeRef?
         if AXUIElementCopyAttributeValue(element, "AXChildren" as CFString, &childrenRef) == .success,
             let children = childrenRef as? [AXUIElement]
         {
             for child in children {
-                if let childText = getAXElementText(child, searchChildren: true) {
+                if let childText = getAXElementText(child, searchChildren: true, maxDepth: maxDepth - 1) {
                     return childText
                 }
             }
@@ -1818,8 +1834,10 @@ func getAXElementFrame(_ element: AXUIElement) -> CGRect? {
 
 /// Search the AX tree for an element with matching text, returning its center if within viewport.
 /// Uses a 40px inset margin to ensure the element is well within the visible area, not at the edge.
-func findElementByText(root: AXUIElement, text: String, viewport: CGRect, maxDepth: Int = 25) -> CGPoint? {
-    guard maxDepth > 0 else { return nil }
+func findElementByText(
+    root: AXUIElement, text: String, viewport: CGRect, maxDepth: Int = 25, budget: WalkBudget = WalkBudget()
+) -> CGPoint? {
+    guard maxDepth > 0, budget.visit(root) else { return nil }
     let safeViewport = viewport.insetBy(dx: 0, dy: 15)
 
     if let elementText = getAXElementText(root), elementText == text {
@@ -1836,7 +1854,9 @@ func findElementByText(root: AXUIElement, text: String, viewport: CGRect, maxDep
         let children = childrenRef as? [AXUIElement]
     {
         for child in children {
-            if let found = findElementByText(root: child, text: text, viewport: viewport, maxDepth: maxDepth - 1) {
+            if let found = findElementByText(
+                root: child, text: text, viewport: viewport, maxDepth: maxDepth - 1, budget: budget)
+            {
                 return found
             }
         }
