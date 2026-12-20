@@ -25,6 +25,33 @@ struct OutputDirectoryTests {
         #expect(Set(try fm.contentsOfDirectory(atPath: dir)) == ["3_new.txt", "keep.json"])
     }
 
+    @Test func test_shouldPrune_onlyAfterAnHour() {
+        let last = Date()
+        #expect(!shouldPrune(lastPrune: last, now: last.addingTimeInterval(59 * 60)))
+        #expect(shouldPrune(lastPrune: last, now: last.addingTimeInterval(61 * 60)))
+        #expect(shouldPrune(lastPrune: last, now: last.addingTimeInterval(120), every: 60))
+    }
+
+    @Test func test_pruneIfDue_runsOncePerHour() throws {
+        let fm = FileManager.default
+        let dir = try makeTempDir()
+        defer { try? fm.removeItem(atPath: dir) }
+        let now = Date().addingTimeInterval(10 * 3600)
+        let path = (dir as NSString).appendingPathComponent("1_old.txt")
+        func plantOld() throws {
+            fm.createFile(atPath: path, contents: Data())
+            try fm.setAttributes([.modificationDate: now.addingTimeInterval(-2 * 86_400)], ofItemAtPath: path)
+        }
+        try plantOld()
+        pruneResponseFilesIfDue(in: dir, now: now)
+        #expect(!fm.fileExists(atPath: path))
+        try plantOld()
+        pruneResponseFilesIfDue(in: dir, now: now.addingTimeInterval(60))
+        #expect(fm.fileExists(atPath: path), "a second call within the hour does not prune again")
+        pruneResponseFilesIfDue(in: dir, now: now.addingTimeInterval(3601))
+        #expect(!fm.fileExists(atPath: path))
+    }
+
     @Test func test_prepareOutputDirectory_setsOwnerOnlyPermissions() throws {
         let parent = try makeTempDir()
         defer { try? FileManager.default.removeItem(atPath: parent) }

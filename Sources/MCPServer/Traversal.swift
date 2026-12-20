@@ -409,7 +409,10 @@ private func readAppTree(pid: pid_t, onlyVisibleElements: Bool) throws -> Respon
     for index in elements.indices { elements[index].id = ids[index] }
     statistics.count = elements.count
 
+    let seconds = String(format: "%.2f", Date().timeIntervalSince(start))
+    // One line per read: the live tests count reads from it
+    fputs("log: traversal pid \(pid): \(elements.count) elements in \(seconds)s\n", stderr)
     return ResponseData(
         app_name: runningApp?.localizedName ?? "App (PID: \(pid))", elements: elements, stats: statistics,
-        processing_time_seconds: String(format: "%.2f", Date().timeIntervalSince(start)))
+        processing_time_seconds: seconds)
 }

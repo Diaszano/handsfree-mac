@@ -396,12 +396,13 @@ def test_click(client: MCPClient, pid: int, search: Optional[str] = None) -> boo
 
     if search:
         # Clicking by `element` already traverses to find it: that traversal must double as the diff's "before".
-        # Count the SDK's own pre-action traversals (stderr is drained by a thread, so wait a moment).
-        marker = "Pre-action traversal complete"
+        # Count the server's tree reads: the search and the one after the action. A third is a redundant
+        # "before" (stderr is drained by a thread, so wait a moment).
+        marker = "log: traversal pid "
         before = sum(marker in line for line in client._stderr_lines)
         result = client.call_tool("handsfree_click_and_traverse", {"pid": pid, "element": search})
         time.sleep(0.5)
-        extra = sum(marker in line for line in client._stderr_lines) - before
+        extra = sum(marker in line for line in client._stderr_lines) - before - 2
         if result.status != "success":
             fail(f"Click by element failed: {result.error}")
             return False

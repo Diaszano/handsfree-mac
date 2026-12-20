@@ -46,14 +46,13 @@ final class InputGuard: @unchecked Sendable {
     /// Throws if the user cancelled via Esc. Call this between automation steps.
     func throwIfCancelled() throws {
         let cancelled = wasCancelled
-        fputs("log: InputGuard: throwIfCancelled — wasCancelled=\(cancelled)\n", stderr)
         if cancelled {
             throw InputGuardCancelled()
         }
     }
 
     // MARK: - Overlay
-    private var overlayWindow: NSWindow?
+    private var overlayWindows: [NSWindow] = []
 
     /// Offer Esc only when the tap exists to catch it.
     static func overlayMessage(_ base: String, tapActive: Bool) -> String {
@@ -121,7 +120,6 @@ final class InputGuard: @unchecked Sendable {
         if let tap {
             CGEvent.tapEnable(tap: tap, enable: false)
             CFMachPortInvalidate(tap)
-            fputs("log: InputGuard: CGEventTap destroyed\n", stderr)
         }
         if let loop { CFRunLoopStop(loop) }
         timer?.cancel()
@@ -198,7 +196,6 @@ final class InputGuard: @unchecked Sendable {
                 return
             }
             CGEvent.tapEnable(tap: tap, enable: true)
-            fputs("log: InputGuard: CGEventTap created on its own thread\n", stderr)
             ready.signal()
             CFRunLoopRun()
         }
@@ -233,9 +230,18 @@ final class InputGuard: @unchecked Sendable {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)  // Don't show in dock or Cmd+Tab
 
-        let screenFrame = NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1920, height: 1080)
+        // The input block covers every screen, so the banner does too
+        let frames = NSScreen.screens.map(\.frame)
+        let windows = (frames.isEmpty ? [NSRect(x: 0, y: 0, width: 1920, height: 1080)] : frames).map {
+            makeOverlayWindow(message: message, screenFrame: $0)
+        }
+        for old in overlayWindows { old.orderOut(nil) }
+        for window in windows { window.orderFrontRegardless() }
+        overlayWindows = windows
+    }
 
-        // Full-screen transparent overlay
+    /// One full-screen transparent window with the pill centered on it.
+    private func makeOverlayWindow(message: String, screenFrame: NSRect) -> NSWindow {
         let window = NSWindow(
             contentRect: screenFrame,
             styleMask: [.borderless],
@@ -299,17 +305,13 @@ final class InputGuard: @unchecked Sendable {
         pill.addSubview(label)
         contentView.addSubview(pill)
         window.contentView = contentView
-
-        window.orderFrontRegardless()
-        self.overlayWindow = window
-        fputs("log: InputGuard: overlay shown (fullscreen)\n", stderr)
+        return window
     }
 
     private func hideOverlay() {
         DispatchQueue.main.async { [weak self] in
-            self?.overlayWindow?.orderOut(nil)
-            self?.overlayWindow = nil
-            fputs("log: InputGuard: overlay hidden\n", stderr)
+            for window in self?.overlayWindows ?? [] { window.orderOut(nil) }
+            self?.overlayWindows = []
         }
     }
 
