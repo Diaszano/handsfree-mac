@@ -2176,11 +2176,11 @@ func shouldCaptureScreenshot(toolName: String, requested: Bool?, isError: Bool) 
 func setupAndStartServer() async throws -> Server {
 
     let server = Server(
-        name: "SwiftMacOSServerDirect",
+        name: "handsfree-mac",
         version: "1.3.1",  // x-release-please-version
         instructions: serverInstructions,
         capabilities: .init(
-            tools: .init(listChanged: true)
+            tools: .init(listChanged: false)
         )
     )
 
