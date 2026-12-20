@@ -1230,7 +1230,8 @@ func rankElementMatches(_ elements: [EnrichedElementData], search: String, role:
             let w = elem.width, let h = elem.height,
             w > 0, h > 0
         else { return false }
-        return text.lowercased().contains(searchLower)
+        // an empty search matches every text (String.contains("") is false)
+        return (searchLower.isEmpty || text.lowercased().contains(searchLower))
             && (roleLower == nil || elem.role.lowercased().hasPrefix(roleLower!))
     }
     func score(_ e: EnrichedElementData) -> Int {
@@ -2226,6 +2227,19 @@ func setupAndStartServer() async throws -> Server {
         // the focus back to each other's app. Released last, after the focus and cursor are given back.
         await InputQueue.shared.acquire()
         defer { Task { await InputQueue.shared.release() } }
+
+        // Reads the tree and acts on nothing: answered inline, after the queue, so it never reads mid-action
+        if params.name == findTool.name {
+            do {
+                let pid = try getOptionalInt(from: params.arguments, key: "pid").flatMap { pid_t(exactly: $0) }
+                let text = try await runFind(arguments: params.arguments, pid: pid)
+                return .init(content: [.text(text: text, annotations: nil, _meta: nil)], isError: false)
+            } catch let error as MCPError {
+                throw error
+            } catch {
+                return .init(content: [.text(text: "\(error)", annotations: nil, _meta: nil)], isError: true)
+            }
+        }
 
         // Declared outside `do` so they're accessible in `catch InputGuardCancelled`
         var savedFrontmostApp: NSRunningApplication?

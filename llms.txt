@@ -4,7 +4,7 @@
 
 ## Overview
 
-handsfree-mac is a Model Context Protocol (MCP) server written in Swift that gives AI assistants programmatic control over any macOS application. It uses Apple's native Accessibility APIs (AXUIElement, CGEvent) to read UI state and perform actions, rather than relying on screenshots or pixel matching. The server communicates over stdio and exposes fifteen tools for opening apps, clicking elements, typing text, pressing keys, scrolling, and reading the accessibility tree.
+handsfree-mac is a Model Context Protocol (MCP) server written in Swift that gives AI assistants programmatic control over any macOS application. It uses Apple's native Accessibility APIs (AXUIElement, CGEvent) to read UI state and perform actions, rather than relying on screenshots or pixel matching. The server communicates over stdio and exposes sixteen tools for opening apps, clicking elements, typing text, pressing keys, scrolling, and reading the accessibility tree.
 
 - GitHub: https://github.com/Diaszano/handsfree-mac
 - License: BSL 1.1
@@ -16,7 +16,7 @@ AI coding assistants (Claude Code, Cursor, VS Code with Copilot) that need to in
 
 ## Available MCP Tools
 
-The server exposes fifteen tools. Every tool except `handsfree_list_apps` and `handsfree_clipboard` (which answer inline) returns a compact text summary containing a file path to the full accessibility tree dump (.txt) and a screenshot (.png). Callers should use Grep/Read on those files to find specific elements.
+The server exposes sixteen tools. Every tool except `handsfree_list_apps`, `handsfree_clipboard` and `handsfree_find` (which answer inline) returns a compact text summary containing a file path to the full accessibility tree dump (.txt) and a screenshot (.png). Callers should use Grep/Read on those files to find specific elements.
 
 ### 1. handsfree_open_application_and_traverse
 
@@ -124,6 +124,18 @@ Reads or replaces the clipboard's text. Touches no app, writes no file and takes
 
 Lists running apps (those with a Dock icon) with their PIDs, bundle IDs and windows, one line per app and per window. Activates nothing and takes no parameters; use it to get a PID without bringing the app to the front.
 
+### handsfree_find
+
+Reads the app's tree afresh and answers the elements that match, as dump lines ending with their `#id`, inline: for clients that cannot open the dump file. Writes no file, takes no screenshot, activates nothing.
+
+- `pid` (number, required): Process ID of the target application
+- `text` (string): Part of the element's text, any case
+- `role` (string): Role to match from its start, e.g. `AXButton`
+- `onlyVisible` (boolean): Only elements inside the app's windows (default true)
+- `limit` (number): Most lines to return (default 30, max 200)
+
+At least one of `text` and `role` is required. The first line is `found: <shown> of <total>`.
+
 ### 13. handsfree_drag_and_traverse
 
 Drags with the left mouse button: reorder items, resize, move sliders, drop files.
@@ -155,7 +167,7 @@ These can be passed to any tool to override default behavior. The server compute
 - `waitFor` (string): After the action, wait until an element containing this text appears. On timeout the call is an error and still returns the last dump
 - `waitTimeout` (number): Seconds to wait for `waitFor` (default 5, max 15)
 
-`handsfree_list_apps` takes none of these.
+`handsfree_list_apps` takes none of these, and `handsfree_find` takes none either.
 
 Typing: `handsfree_type_and_traverse` and the `text` of `handsfree_click_and_traverse` paste text longer than 200 characters through the clipboard (typing costs about 30 ms per character) and restore the clipboard about a second after the call, unless something else was copied meanwhile. Pass `paste: true` or `paste: false` to force either way.
 

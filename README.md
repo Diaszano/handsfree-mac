@@ -137,6 +137,7 @@ Every tool returns a compact summary with the path to a text dump of the accessi
 | `handsfree_drag_and_traverse` | Drags with the left button from `fromX`/`fromY` to `toX`/`toY` over `duration` seconds (default 0.5). |
 | `handsfree_hover_and_traverse` | Moves the pointer over `x`/`y` without clicking, to reveal tooltips and hover menus. |
 | `handsfree_refresh_traversal` | Only traverses the tree of the app identified by `pid`, with no action. |
+| `handsfree_find` | Searches the app's elements by `text` (part of it, any case), `role` (from its start) or both, and answers the matching dump lines inline, `#id` included: for clients that cannot read the dump file. `onlyVisible` (default `true`), `limit` (default 30, max 200). Writes no file and takes no screenshot. |
 
 All tools except `handsfree_open_application_and_traverse`, `handsfree_list_apps` and `handsfree_clipboard` take the target `pid`. Calls that touch an app run one at a time, even when the client sends them together: a call with `waitFor` holds the next one until it ends.
 
@@ -144,7 +145,7 @@ For element-based clicks, `requireUniqueMatch: true` rejects multiple matches, i
 
 If the action completed but saving the tree fails, the response has `isError: true` and a `file_error` describing the action result and write failure. It omits the unavailable file path, size and grep hint; do not repeat the action without checking its result.
 
-**Common optional parameters** (accepted by every tool except `handsfree_list_apps` and `handsfree_clipboard`):
+**Common optional parameters** (accepted by every tool except `handsfree_list_apps`, `handsfree_clipboard` and `handsfree_find`):
 
 - `includeScreenshot` (boolean): save a PNG of the target window. By default it is only saved by `handsfree_open_application_and_traverse` and when the call fails; pass `true` to always save one, `false` to never.
 - `onlyVisibleElements` (boolean): keep only elements inside the app's windows, plus menus (smaller dump, same speed).

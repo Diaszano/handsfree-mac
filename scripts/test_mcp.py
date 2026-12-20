@@ -307,6 +307,7 @@ def test_tools_list(client: MCPClient) -> bool:
         "handsfree_drag_and_traverse",
         "handsfree_hover_and_traverse",
         "handsfree_refresh_traversal",
+        "handsfree_find",
     }
     found = {t["name"] for t in tools}
     missing = expected - found
@@ -862,6 +863,25 @@ def _frontmost() -> str:
     return subprocess.run(["osascript", "-e", script], capture_output=True, text=True).stdout.strip()
 
 
+def test_find(client: MCPClient, pid: int) -> bool:
+    section("Test: find")
+    before = _frontmost()
+    result = client.call_tool("handsfree_find", {"pid": pid, "role": "AXMenuBarItem", "onlyVisible": False})
+    after = _frontmost()
+    nothing = client.call_tool("handsfree_find", {"pid": pid, "text": "no-such-text-zzz"})
+    lines = result.raw.splitlines()
+    checks = [
+        ("answers 'found: n of total' inline", bool(lines) and lines[0].startswith("found: ")),
+        ("a result line ends with a #e ref", any(l.rsplit(" ", 1)[-1].startswith("#e") for l in lines[1:])),
+        ("no dump file written", "file:" not in result.raw),
+        ("no match gives the hint", "nothing matches" in nothing.raw),
+        (f"frontmost app unchanged ({before!r})", before == after and before != ""),
+    ]
+    for name, passed in checks:
+        (ok if passed else fail)(name)
+    return all(passed for _, passed in checks)
+
+
 def test_list_apps(client: MCPClient, pid: int) -> bool:
     section("Test: list_apps")
     before = _frontmost()
@@ -1300,7 +1320,7 @@ def main():
     parser = argparse.ArgumentParser(description="MCP server test client")
     parser.add_argument("--test", choices=[
         "all", "tools", "open", "click", "refresh", "type", "press", "scroll", "cap", "visible",
-        "modifiers", "ax", "badmod", "paste", "concurrent", "bare_argv0", "apps", "menu", "clipboard", "window", "drag", "hover", "browser", "electron",
+        "modifiers", "ax", "badmod", "paste", "concurrent", "bare_argv0", "apps", "find", "menu", "clipboard", "window", "drag", "hover", "browser", "electron",
     ], default="all", help="'browser' (opens Safari) and 'bare_argv0' (starts a second server) are not part of 'all'")
     parser.add_argument("--app", default="TextEdit",
                         help="App to open for tests (default: TextEdit)")
@@ -1370,7 +1390,7 @@ def main():
 
         for name, test in (
             ("modifiers", test_modifiers), ("ax", test_ax_tools), ("badmod", test_invalid_modifier),
-            ("paste", test_paste), ("apps", test_list_apps), ("menu", test_menu), ("clipboard", test_clipboard),
+            ("paste", test_paste), ("apps", test_list_apps), ("find", test_find), ("menu", test_menu), ("clipboard", test_clipboard),
             ("window", test_window),
             ("drag", test_drag), ("hover", test_hover), ("concurrent", test_concurrent),
         ):
