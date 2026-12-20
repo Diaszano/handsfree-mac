@@ -1744,6 +1744,25 @@ func pruneResponseFiles(in dir: String, olderThan age: TimeInterval, now: Date =
     }
 }
 
+/// Whether `interval` seconds have passed since the last prune.
+func shouldPrune(lastPrune: Date, now: Date, every interval: TimeInterval = 3600) -> Bool {
+    now.timeIntervalSince(lastPrune) >= interval
+}
+
+/// When the response folder was last pruned: startup counts, so a running server prunes once an hour after it.
+private let lastPruneLock = NSLock()
+nonisolated(unsafe) private var lastPrune = Date()
+
+/// Prunes the response folder when an hour has passed since the last time. A server left open for days would
+/// otherwise keep every dump it wrote since startup.
+func pruneResponseFilesIfDue(in dir: String, now: Date = Date()) {
+    lastPruneLock.lock()
+    let due = shouldPrune(lastPrune: lastPrune, now: now)
+    if due { lastPrune = now }
+    lastPruneLock.unlock()
+    if due { pruneResponseFiles(in: dir, olderThan: 86_400, now: now) }
+}
+
 // --- Direct AX Element Interaction ---
 
 // --- Auto-Scroll via Scroll Wheel Events ---
@@ -2826,6 +2845,7 @@ func setupAndStartServer() async throws -> Server {
                 try prepareOutputDirectory(outputDir)
                 try resultTextString.write(toFile: filepath, atomically: true, encoding: .utf8)
                 writtenPath = filepath
+                pruneResponseFilesIfDue(in: outputDir)
             } catch {
                 isError = true
                 writeError =
