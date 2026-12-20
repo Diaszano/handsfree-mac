@@ -27,6 +27,16 @@ struct ScreenshotPolicyTests {
         #expect(!shouldCaptureScreenshot(toolName: open, requested: false, isError: true))
     }
 
+    @Test func test_policy_inlineCapturesEvenWhenNotRequested() {
+        #expect(shouldCaptureScreenshot(toolName: click, requested: nil, isError: false, inline: true))
+        #expect(shouldCaptureScreenshot(toolName: click, requested: false, isError: false, inline: true))
+    }
+
+    @Test func test_commonProperties_exposeInlineScreenshot() {
+        let properties = withCommonProperties(.object([:])).objectValue?["properties"]?.objectValue
+        #expect(properties?["inlineScreenshot"] != nil)
+    }
+
     @Test func test_withCommonProperties_addsScreenshotKeepsRequired() {
         let schema: Value = .object([
             "type": .string("object"),

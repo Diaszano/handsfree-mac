@@ -8,12 +8,26 @@ import AppKit
 import CoreGraphics
 import Foundation
 
+func scaled(_ image: CGImage, toWidth width: Int) -> CGImage? {
+    let height = max(1, image.height * width / image.width)
+    guard
+        let ctx = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { return nil }
+    ctx.interpolationQuality = .high
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    return ctx.makeImage()
+}
+
 func main() -> Int32 {
     let args = CommandLine.arguments
     guard args.count >= 3,
         let windowID = CGWindowID(args[1])
     else {
-        fputs("usage: screenshot-helper <windowID> <outputPath> [--click <x>,<y> --bounds <x>,<y>,<w>,<h>]\n", stderr)
+        fputs(
+            "usage: screenshot-helper <windowID> <outputPath> [--click <x>,<y> --bounds <x>,<y>,<w>,<h>] [--max-width <px>]\n",
+            stderr)
         return 1
     }
 
@@ -22,6 +36,7 @@ func main() -> Int32 {
     // Parse optional click point and window bounds
     var clickPoint: CGPoint?
     var windowRect: CGRect?
+    var maxWidth: Int?
 
     var i = 3
     while i < args.count {
@@ -36,6 +51,9 @@ func main() -> Int32 {
             if parts.count == 4 {
                 windowRect = CGRect(x: parts[0], y: parts[1], width: parts[2], height: parts[3])
             }
+            i += 2
+        } else if args[i] == "--max-width", i + 1 < args.count {
+            maxWidth = Int(args[i + 1])
             i += 2
         } else {
             i += 1
@@ -105,6 +123,13 @@ func main() -> Int32 {
 
     do {
         try pngData.write(to: URL(fileURLWithPath: outputPath))
+        if let maxWidth, maxWidth > 0, finalImage.width > maxWidth,
+            let small = scaled(finalImage, toWidth: maxWidth),
+            let smallData = NSBitmapImageRep(cgImage: small).representation(using: .png, properties: [:])
+        {
+            let smallPath = (outputPath as NSString).deletingPathExtension + ".small.png"
+            try smallData.write(to: URL(fileURLWithPath: smallPath))
+        }
         // Print the path to stdout so the parent can confirm success
         print(outputPath)
         return 0

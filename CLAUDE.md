@@ -49,6 +49,7 @@ MCP tool responses are saved as flat text files to a private per-user directory,
 - `handsfree_find` searches the app's elements by `text` and/or `role` and answers the matching dump lines (with `#id`) inline, with no file and no screenshot: for clients that cannot grep the dump.
 - `handsfree_clipboard` reads (`action: "read"`) or replaces (`action: "write"`, `text`) the clipboard's text. It returns the text inline, with no file; content marked confidential by its source is not read.
 - On the first read of an Electron app the server asks for its full tree; when that read comes back nearly empty it waits up to 3 s, once.
+- `inlineScreenshot: true` (any tool but `list_apps`, `clipboard` and `find`) adds the window's PNG to the answer as an image item, at most 1280 px wide (the helper's `--max-width` writes `<name>.small.png`); the file on disk stays full size.
 - Diff lines use prefixes: `+` added, `-` removed, `~` modified. When more than 10 elements only moved, a diff gives their count instead of listing them.
 - Don't read entire files into context — use targeted grep searches
 - For diffs, the summary includes counts of added/removed/modified elements and up to 3 notable text changes
