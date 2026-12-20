@@ -183,3 +183,59 @@ func planType(_ args: [String: Value]?, pid: pid_t?) throws -> CallPlan {
     }
     return plan
 }
+
+/// What a click names and chains, read and checked before anything is searched or pressed.
+struct ClickArguments {
+    enum Target {
+        case ref(String)
+        case element(text: String, role: String?)
+        case point(CGPoint)
+    }
+    let target: Target
+    let requireUniqueMatch: Bool
+    let doubleClick: Bool
+    let rightClick: Bool
+    /// Click with a synthetic mouse event even when the element takes AXPress.
+    let synthetic: Bool
+    /// Text to enter after the click; `textInputAction` decides typing or pasting later.
+    let text: (text: String, paste: Bool?)?
+    let chainedPress: (action: InputAction, withModifiers: Bool)?
+}
+
+@MainActor
+func parseClick(_ args: [String: Value]?) throws -> ClickArguments {
+    let requireUnique = try getOptionalBool(from: args, key: "requireUniqueMatch") ?? false
+    let doubleClick = try getOptionalBool(from: args, key: "doubleClick") ?? false
+    let rightClick = try getOptionalBool(from: args, key: "rightClick") ?? false
+    let element = try getOptionalString(from: args, key: "element")
+    let role = try getOptionalString(from: args, key: "role")
+    let ref = try getOptionalString(from: args, key: "ref").flatMap { $0.isEmpty ? nil : normalizeRef($0) }
+    let synthetic = try getOptionalBool(from: args, key: "synthetic") ?? false
+
+    let target: ClickArguments.Target
+    if let ref {
+        target = .ref(ref)
+    } else if let element {
+        target = .element(text: element, role: role)
+    } else {
+        guard try getOptionalDouble(from: args, key: "x") != nil, try getOptionalDouble(from: args, key: "y") != nil
+        else {
+            throw MCPError.invalidParams("Either 'ref', 'element' or both 'x' and 'y' must be provided for click tool")
+        }
+        target = .point(try hitPoint(from: args))
+    }
+    if requireUnique {
+        guard case .element = target else {
+            throw MCPError.invalidParams("requireUniqueMatch requires element search")
+        }
+    }
+
+    // Chained text and key: an argument error after the press would invite a retry that presses twice
+    var text: (String, Bool?)?
+    if let value = try getOptionalString(from: args, key: "text"), !value.isEmpty {
+        text = (value, try getOptionalBool(from: args, key: "paste"))
+    }
+    return ClickArguments(
+        target: target, requireUniqueMatch: requireUnique, doubleClick: doubleClick, rightClick: rightClick,
+        synthetic: synthetic, text: text, chainedPress: try chainedPress(args))
+}

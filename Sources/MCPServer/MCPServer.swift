@@ -2348,22 +2348,21 @@ func setupAndStartServer() async throws -> Server {
                     throw MCPError.invalidParams("Missing required 'pid' for click tool")
                 }
 
-                let requireUnique = try getOptionalBool(from: params.arguments, key: "requireUniqueMatch") ?? false
-                let isDoubleClick = try getOptionalBool(from: params.arguments, key: "doubleClick") ?? false
-                let isRightClick = try getOptionalBool(from: params.arguments, key: "rightClick") ?? false
-                let elementSearch = try getOptionalString(from: params.arguments, key: "element")
-                let roleFilter = try getOptionalString(from: params.arguments, key: "role")
-
-                let refArgument = (try getOptionalString(from: params.arguments, key: "ref")).flatMap {
-                    $0.isEmpty ? nil : normalizeRef($0)
-                }
-                let forceSynthetic = try getOptionalBool(from: params.arguments, key: "synthetic") ?? false
+                let click = try await parseClick(params.arguments)
+                let requireUnique = click.requireUniqueMatch
+                let isDoubleClick = click.doubleClick
+                let isRightClick = click.rightClick
+                let forceSynthetic = click.synthetic
                 // The element to click, when the call names one: by ref, or the one the text search finds
-                var targetId = refArgument
+                var targetId: String?
                 var rawPoint: CGPoint?
-                if refArgument != nil {
-                    if requireUnique { throw MCPError.invalidParams("requireUniqueMatch requires element search") }
-                } else if let elementSearch = elementSearch {
+                switch click.target {
+                case .ref(let ref):
+                    targetId = ref
+                case .point(let point):
+                    rawPoint = point
+                    fputs("log: click_and_traverse: click point \(point)\n", stderr)
+                case .element(let elementSearch, let roleFilter):
                     // --- Search mode: find element by text match ---
                     fputs(
                         "log: click_and_traverse: searching for element '\(elementSearch)' (role: \(roleFilter ?? "any"))\n",
@@ -2391,46 +2390,19 @@ func setupAndStartServer() async throws -> Server {
                             "No visible element matching '\(elementSearch)'\(roleHint) found in app (PID \(reqPid)). Use the traversal file to find available elements."
                         )
                     }
-                    let matchX = match.x!
-                    let matchY = match.y!
-                    let matchW = match.width!
-                    let matchH = match.height!
-                    let center = CGPoint(x: matchX + matchW / 2, y: matchY + matchH / 2)
+                    let center = CGPoint(x: match.x! + match.width! / 2, y: match.y! + match.height! / 2)
                     rawPoint = center
                     targetId = match.id
-                    let matchCount = matches.count
                     fputs(
-                        "log: click_and_traverse: found \(matchCount) match(es) for '\(elementSearch)'. Clicking '\(match.text ?? "")' [\(match.role)] at center (\(center.x),\(center.y))\n",
+                        "log: click_and_traverse: found \(matches.count) match(es) for '\(elementSearch)'. Clicking '\(match.text ?? "")' [\(match.role)] at center (\(center.x),\(center.y))\n",
                         stderr)
-                } else {
-                    // --- Coordinate mode ---
-                    if requireUnique { throw MCPError.invalidParams("requireUniqueMatch requires element search") }
-                    guard let x = try getOptionalDouble(from: params.arguments, key: "x"),
-                        let y = try getOptionalDouble(from: params.arguments, key: "y")
-                    else {
-                        throw MCPError.invalidParams(
-                            "Either 'ref', 'element' or both 'x' and 'y' must be provided for click tool")
-                    }
-                    let point = try hitPoint(from: params.arguments)
-                    rawPoint = point
-                    fputs("log: click_and_traverse: (\(x),\(y)) → click point \(point)\n", stderr)
                 }
 
-                // Optional chained actions: type text and/or press a key after the click. Parsed before anything
-                // is pressed: an argument error after the press would invite a retry that presses twice
-                if let textToType = try getOptionalString(from: params.arguments, key: "text"), !textToType.isEmpty {
-                    let paste = try getOptionalBool(from: params.arguments, key: "paste")
-                    let input = await textInputAction(textToType, requested: paste)
-                    additionalActions.append(input.action)
-                    if let restore = input.restore {
-                        pasteRestore = restore
-                        pressedWithModifiers = true
-                    }
-                }
-                if let keyName = try getOptionalString(from: params.arguments, key: "pressKey"), !keyName.isEmpty {
-                    let keyFlags = try parseFlags(from: params.arguments?["pressKeyModifiers"])
-                    pressedWithModifiers = pressedWithModifiers || !keyFlags.isEmpty
-                    additionalActions.append(.press(keyName: await resolveKeyName(keyName), flags: keyFlags))
+                // Chained actions after the click, already checked by parseClick
+                if let entry = click.text { additionalActions.append(await enterText(entry)) }
+                if let chained = click.chainedPress {
+                    additionalActions.append(chained.action)
+                    pressedWithModifiers = pressedWithModifiers || chained.withModifiers
                 }
 
                 if let targetId {

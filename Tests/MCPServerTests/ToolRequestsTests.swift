@@ -132,3 +132,64 @@ struct TypePlanTests {
         #expect(throws: MCPError.self) { try planType(["text": "x"], pid: nil) }
     }
 }
+
+@MainActor
+struct ClickArgumentsTests {
+    @Test func test_parseClick_targetPrecedenceIsRefThenElementThenPoint() throws {
+        if case .ref(let ref) = try parseClick(["ref": "#e7", "element": "OK", "x": 1, "y": 2]).target {
+            #expect(ref == "e7")
+        } else {
+            Issue.record("expected ref")
+        }
+        if case .element(let text, let role) = try parseClick(["element": "OK", "role": "AXButton", "x": 1, "y": 2])
+            .target
+        {
+            #expect(text == "OK" && role == "AXButton")
+        } else {
+            Issue.record("expected element")
+        }
+        if case .point(let point) = try parseClick(["x": 10, "y": 20, "width": 100, "height": 40]).target {
+            #expect(point == CGPoint(x: 60, y: 40))
+        } else {
+            Issue.record("expected point")
+        }
+    }
+
+    @Test func test_parseClick_emptyRefFallsBackToTheNextTarget() throws {
+        if case .element = try parseClick(["ref": "", "element": "OK"]).target {
+        } else {
+            Issue.record("expected element")
+        }
+    }
+
+    @Test func test_parseClick_noTargetIsAnError() {
+        #expect(throws: MCPError.self) { try parseClick([:]) }
+        #expect(throws: MCPError.self) { try parseClick(["x": 1]) }
+    }
+
+    @Test func test_parseClick_requireUniqueNeedsAnElementSearch() throws {
+        #expect(throws: MCPError.self) { try parseClick(["ref": "e1", "requireUniqueMatch": true]) }
+        #expect(throws: MCPError.self) { try parseClick(["x": 1, "y": 2, "requireUniqueMatch": true]) }
+        #expect(try parseClick(["element": "OK", "requireUniqueMatch": true]).requireUniqueMatch)
+    }
+
+    @Test func test_parseClick_chainedArgumentsAreCheckedBeforeAnyPress() {
+        #expect(throws: MCPError.self) {
+            try parseClick(["x": 1, "y": 2, "pressKey": "a", "pressKeyModifiers": ["Hyper"]])
+        }
+        #expect(throws: MCPError.self) { try parseClick(["x": 1, "y": 2, "pressKey": 13]) }
+        #expect(throws: MCPError.self) { try parseClick(["x": 1, "y": 2, "text": "a", "paste": "yes"]) }
+    }
+
+    @Test func test_parseClick_carriesFlagsAndChainedText() throws {
+        let click = try parseClick(
+            [
+                "x": 1, "y": 2, "doubleClick": true, "synthetic": true, "text": "hi", "paste": false,
+                "pressKey": "Return",
+            ])
+        #expect(click.doubleClick && click.synthetic && !click.rightClick)
+        #expect(click.text?.text == "hi" && click.text?.paste == false)
+        #expect(click.chainedPress != nil && click.chainedPress?.withModifiers == false)
+        #expect(try parseClick(["x": 1, "y": 2, "text": ""]).text == nil)
+    }
+}
