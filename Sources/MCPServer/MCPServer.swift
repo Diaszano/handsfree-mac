@@ -2244,7 +2244,7 @@ func setupAndStartServer() async throws -> Server {
 
         do {
             // --- Determine Action and Options from MCP Params ---
-            var primaryAction: PrimaryAction
+            var primaryAction: PrimaryAction = .traverseOnly
             var clickPoint: CGPoint?
             var clickDouble = false
             var clickRight = false
@@ -2311,35 +2311,58 @@ func setupAndStartServer() async throws -> Server {
             var dragRequest: (from: CGPoint, to: CGPoint, duration: Double)?
             var pidText: String?  // text posted straight to the app's process, which stays in the background
 
+            /// Takes what a `plan…` function read from the arguments as this call's state.
+            func adopt(_ plan: CallPlan) {
+                primaryAction = plan.action
+                options.pidForTraversal = plan.pid ?? options.pidForTraversal
+                options.traverseBefore = plan.traverseBefore
+                hasDiff = plan.hasDiff
+                lastClickPoint = plan.lastClickPoint
+                pressedWithModifiers = plan.pressedWithModifiers
+                axRequest = plan.axRequest
+                windowRequest = plan.windowRequest
+                menuPath = plan.menuPath
+                dragRequest = plan.dragRequest
+                pidText = plan.pidText
+                clickMethod = plan.method
+                additionalActions = plan.additionalActions
+            }
+
+            /// Puts the text where the app will read it: typed as is, or on the clipboard for a paste (the user's
+            /// clipboard comes back after the call). Returns the action that enters it.
+            func enterText(_ entry: (text: String, paste: Bool?)) async -> InputAction {
+                let input = await textInputAction(entry.text, requested: entry.paste)
+                if let restore = input.restore {
+                    pasteRestore = restore
+                    pressedWithModifiers = true
+                }
+                return input.action
+            }
+
             switch params.name {
             case openAppTool.name:
-                let identifier = try getRequiredString(from: params.arguments, key: "identifier")
-                primaryAction = .open(
-                    identifier: resolveAppIdentifier(
-                        identifier, running: runningAppNames(), searchDirs: extraAppSearchDirs,
-                        exists: { FileManager.default.fileExists(atPath: $0) }))
+                adopt(try planOpen(params.arguments))
 
             case clickTool.name:
                 guard let reqPid = pidForOptions else {
                     throw MCPError.invalidParams("Missing required 'pid' for click tool")
                 }
 
-                let requireUnique = try getOptionalBool(from: params.arguments, key: "requireUniqueMatch") ?? false
-                let isDoubleClick = try getOptionalBool(from: params.arguments, key: "doubleClick") ?? false
-                let isRightClick = try getOptionalBool(from: params.arguments, key: "rightClick") ?? false
-                let elementSearch = try getOptionalString(from: params.arguments, key: "element")
-                let roleFilter = try getOptionalString(from: params.arguments, key: "role")
-
-                let refArgument = (try getOptionalString(from: params.arguments, key: "ref")).flatMap {
-                    $0.isEmpty ? nil : normalizeRef($0)
-                }
-                let forceSynthetic = try getOptionalBool(from: params.arguments, key: "synthetic") ?? false
+                let click = try await parseClick(params.arguments)
+                let requireUnique = click.requireUniqueMatch
+                let isDoubleClick = click.doubleClick
+                let isRightClick = click.rightClick
+                let forceSynthetic = click.synthetic
                 // The element to click, when the call names one: by ref, or the one the text search finds
-                var targetId = refArgument
+                var targetId: String?
                 var rawPoint: CGPoint?
-                if refArgument != nil {
-                    if requireUnique { throw MCPError.invalidParams("requireUniqueMatch requires element search") }
-                } else if let elementSearch = elementSearch {
+                switch click.target {
+                case .ref(let ref):
+                    targetId = ref
+                case .point(let point):
+                    rawPoint = point
+                    fputs("log: click_and_traverse: click point \(point)\n", stderr)
+                case .element(let elementSearch, let roleFilter):
                     // --- Search mode: find element by text match ---
                     fputs(
                         "log: click_and_traverse: searching for element '\(elementSearch)' (role: \(roleFilter ?? "any"))\n",
@@ -2367,46 +2390,19 @@ func setupAndStartServer() async throws -> Server {
                             "No visible element matching '\(elementSearch)'\(roleHint) found in app (PID \(reqPid)). Use the traversal file to find available elements."
                         )
                     }
-                    let matchX = match.x!
-                    let matchY = match.y!
-                    let matchW = match.width!
-                    let matchH = match.height!
-                    let center = CGPoint(x: matchX + matchW / 2, y: matchY + matchH / 2)
+                    let center = CGPoint(x: match.x! + match.width! / 2, y: match.y! + match.height! / 2)
                     rawPoint = center
                     targetId = match.id
-                    let matchCount = matches.count
                     fputs(
-                        "log: click_and_traverse: found \(matchCount) match(es) for '\(elementSearch)'. Clicking '\(match.text ?? "")' [\(match.role)] at center (\(center.x),\(center.y))\n",
+                        "log: click_and_traverse: found \(matches.count) match(es) for '\(elementSearch)'. Clicking '\(match.text ?? "")' [\(match.role)] at center (\(center.x),\(center.y))\n",
                         stderr)
-                } else {
-                    // --- Coordinate mode ---
-                    if requireUnique { throw MCPError.invalidParams("requireUniqueMatch requires element search") }
-                    guard let x = try getOptionalDouble(from: params.arguments, key: "x"),
-                        let y = try getOptionalDouble(from: params.arguments, key: "y")
-                    else {
-                        throw MCPError.invalidParams(
-                            "Either 'ref', 'element' or both 'x' and 'y' must be provided for click tool")
-                    }
-                    let point = try hitPoint(from: params.arguments)
-                    rawPoint = point
-                    fputs("log: click_and_traverse: (\(x),\(y)) → click point \(point)\n", stderr)
                 }
 
-                // Optional chained actions: type text and/or press a key after the click. Parsed before anything
-                // is pressed: an argument error after the press would invite a retry that presses twice
-                if let textToType = try getOptionalString(from: params.arguments, key: "text"), !textToType.isEmpty {
-                    let paste = try getOptionalBool(from: params.arguments, key: "paste")
-                    let input = await textInputAction(textToType, requested: paste)
-                    additionalActions.append(input.action)
-                    if let restore = input.restore {
-                        pasteRestore = restore
-                        pressedWithModifiers = true
-                    }
-                }
-                if let keyName = try getOptionalString(from: params.arguments, key: "pressKey"), !keyName.isEmpty {
-                    let keyFlags = try parseFlags(from: params.arguments?["pressKeyModifiers"])
-                    pressedWithModifiers = pressedWithModifiers || !keyFlags.isEmpty
-                    additionalActions.append(.press(keyName: await resolveKeyName(keyName), flags: keyFlags))
+                // Chained actions after the click, already checked by parseClick
+                if let entry = click.text { additionalActions.append(await enterText(entry)) }
+                if let chained = click.chainedPress {
+                    additionalActions.append(chained.action)
+                    pressedWithModifiers = pressedWithModifiers || chained.withModifiers
                 }
 
                 if let targetId {
@@ -2454,167 +2450,43 @@ func setupAndStartServer() async throws -> Server {
                 hasDiff = true
 
             case typeTool.name:
-                guard let reqPid = pidForOptions else {
-                    throw MCPError.invalidParams("Missing required 'pid' for type tool")
-                }
-                let text = try getRequiredString(from: params.arguments, key: "text")
-                let paste = try getOptionalBool(from: params.arguments, key: "paste")
-                let activate = try getOptionalBool(from: params.arguments, key: "activate") ?? false
-                let pressKey = try getOptionalString(from: params.arguments, key: "pressKey")
-                if typesByPid(text: text, paste: paste, pressKey: pressKey, activate: activate) {
-                    pidText = text
-                    clickMethod = "pid-event"
-                    primaryAction = .traverseOnly
-                } else {
-                    let input = await textInputAction(text, requested: paste)
-                    primaryAction = .input(action: input.action)
-                    if let restore = input.restore {
-                        pasteRestore = restore
-                        pressedWithModifiers = true
-                    }
-                }
-                options.pidForTraversal = reqPid
-                options.traverseBefore = true
-                hasDiff = true
-
-                // Optional chained press after typing
-                if let keyName = pressKey, !keyName.isEmpty {
-                    let keyFlags = try parseFlags(from: params.arguments?["pressKeyModifiers"])
-                    pressedWithModifiers = pressedWithModifiers || !keyFlags.isEmpty
-                    additionalActions.append(.press(keyName: await resolveKeyName(keyName), flags: keyFlags))
-                }
+                let plan = try await planType(params.arguments, pid: pidForOptions)
+                adopt(plan)
+                if let entry = plan.textEntry { primaryAction = .input(action: await enterText(entry)) }
 
             case pressKeyTool.name:
-                guard let reqPid = pidForOptions else {
-                    throw MCPError.invalidParams("Missing required 'pid' for press key tool")
-                }
-                let keyName = try getRequiredString(from: params.arguments, key: "keyName")
-                let flags = try parseFlags(from: params.arguments?["modifierFlags"])
-                pressedWithModifiers = !flags.isEmpty
-                fputs("log: handler(CallTool): parsed modifierFlags: \(flags)\n", stderr)
-                primaryAction = .input(action: .press(keyName: await resolveKeyName(keyName), flags: flags))
-                options.pidForTraversal = reqPid
-                options.traverseBefore = true
-                hasDiff = true
+                adopt(try await planPressKey(params.arguments, pid: pidForOptions))
 
             case scrollTool.name:
-                guard let reqPid = pidForOptions else {
-                    throw MCPError.invalidParams("Missing required 'pid' for scroll tool")
-                }
-                let x = try getRequiredDouble(from: params.arguments, key: "x")
-                let y = try getRequiredDouble(from: params.arguments, key: "y")
-                let deltaY = try getRequiredInt(from: params.arguments, key: "deltaY")
-                let deltaX = try getOptionalInt(from: params.arguments, key: "deltaX") ?? 0
-                guard let dy = Int32(exactly: deltaY), let dx = Int32(exactly: deltaX), dy != .min, dx != .min else {
-                    throw MCPError.invalidParams("Scroll delta out of Int32 range")
-                }
-                let scrollPoint = CGPoint(x: x, y: y)
-                // A popover or open menu can reach past every window and still be scrollable
-                if let message = scrollPointError(scrollPoint, windows: getAllWindowBoundsFromAPI(pid: reqPid)),
-                    hittableRole(appElement: AXUIElementCreateApplication(reqPid), point: scrollPoint) == nil
-                {
-                    throw MCPError.invalidParams(message)
-                }
-                // CGEvent wheels are positive = up/left, the opposite of this tool's contract
-                primaryAction = .input(
-                    action: .scroll(point: scrollPoint, deltaY: -dy, deltaX: -dx))
-                options.pidForTraversal = reqPid
-                options.traverseBefore = true
-                hasDiff = true
+                adopt(try planScroll(params.arguments, pid: pidForOptions))
 
             case setValueTool.name:
-                guard let reqPid = pidForOptions else {
-                    throw MCPError.invalidParams("Missing required 'pid' for set value tool")
-                }
-                let value = try getRequiredString(from: params.arguments, key: "value")
-                axRequest = try makeAXRequest(from: params.arguments, pid: reqPid, operation: .setValue(value))
-                lastClickPoint = axRequest?.point
-                primaryAction = .traverseOnly
-                options.pidForTraversal = reqPid
-                options.traverseBefore = true
-                hasDiff = true
+                adopt(try planSetValue(params.arguments, pid: pidForOptions))
 
             case pressAXTool.name:
-                guard let reqPid = pidForOptions else {
-                    throw MCPError.invalidParams("Missing required 'pid' for AX press tool")
-                }
-                axRequest = try makeAXRequest(from: params.arguments, pid: reqPid, operation: .press)
-                lastClickPoint = axRequest?.point
-                primaryAction = .traverseOnly
-                options.pidForTraversal = reqPid
-                options.traverseBefore = true
-                hasDiff = true
+                adopt(try planPressAX(params.arguments, pid: pidForOptions))
 
             case setSelectedTool.name:
-                guard let reqPid = pidForOptions else {
-                    throw MCPError.invalidParams("Missing required 'pid' for set selected tool")
-                }
-                let selected = try getOptionalBool(from: params.arguments, key: "selected") ?? true
-                axRequest = try makeAXRequest(from: params.arguments, pid: reqPid, operation: .setSelected(selected))
-                lastClickPoint = axRequest?.point
-                primaryAction = .traverseOnly
-                options.pidForTraversal = reqPid
-                options.traverseBefore = true
-                hasDiff = true
+                adopt(try planSetSelected(params.arguments, pid: pidForOptions))
 
             case hoverTool.name:
-                guard let reqPid = pidForOptions else {
-                    throw MCPError.invalidParams("Missing required 'pid' for hover tool")
-                }
-                let point = try hitPoint(from: params.arguments)
-                lastClickPoint = point
-                // The cursor goes back only after the traversal, so the dump still shows what the hover revealed
-                primaryAction = .input(action: .move(to: point))
-                options.pidForTraversal = reqPid
-                options.traverseBefore = true
-                hasDiff = true
+                adopt(try planHover(params.arguments, pid: pidForOptions))
 
             case dragTool.name:
-                guard let reqPid = pidForOptions else {
-                    throw MCPError.invalidParams("Missing required 'pid' for drag tool")
-                }
-                let from = CGPoint(
-                    x: try getRequiredDouble(from: params.arguments, key: "fromX"),
-                    y: try getRequiredDouble(from: params.arguments, key: "fromY"))
-                let to = CGPoint(
-                    x: try getRequiredDouble(from: params.arguments, key: "toX"),
-                    y: try getRequiredDouble(from: params.arguments, key: "toY"))
-                let duration = clampedSeconds(
-                    try getOptionalDouble(from: params.arguments, key: "duration"), default: 0.5, in: 0.1...5)
-                dragRequest = (from, to, duration)
-                lastClickPoint = to
-                primaryAction = .traverseOnly
-                options.pidForTraversal = reqPid
-                hasDiff = true
+                adopt(try planDrag(params.arguments, pid: pidForOptions))
 
             case windowTool.name:
-                guard let reqPid = pidForOptions else {
-                    throw MCPError.invalidParams("Missing required 'pid' for window tool")
-                }
-                windowRequest = try parseWindowRequest(from: params.arguments, pid: reqPid)
-                primaryAction = .traverseOnly
-                options.pidForTraversal = reqPid
-                options.traverseBefore = true
-                hasDiff = true
+                adopt(try planWindow(params.arguments, pid: pidForOptions))
 
             case menuTool.name:
-                guard let reqPid = pidForOptions else {
-                    throw MCPError.invalidParams("Missing required 'pid' for menu tool")
+                let plan = try planMenu(params.arguments, pid: pidForOptions)
+                adopt(plan)
+                if let path = plan.menuPath, let pid = plan.pid {
+                    menuActivates = await Task { @MainActor in menuNeedsActivation(pid: pid, path: path) }.value
                 }
-                let path = try parseMenuPath(params.arguments?["path"])
-                menuPath = path
-                menuActivates = await Task { @MainActor in menuNeedsActivation(pid: reqPid, path: path) }.value
-                primaryAction = .traverseOnly
-                options.pidForTraversal = reqPid
-                options.traverseBefore = true
-                hasDiff = true
 
             case refreshTool.name:
-                guard let reqPid = pidForOptions else {
-                    throw MCPError.invalidParams("Missing required 'pid' for refresh tool")
-                }
-                primaryAction = .traverseOnly
-                options.pidForTraversal = reqPid
+                adopt(try planRefresh(pid: pidForOptions))
 
             default:
                 fputs(
