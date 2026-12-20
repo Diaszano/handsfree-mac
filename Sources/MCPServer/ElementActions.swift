@@ -147,6 +147,37 @@ func axPress(_ element: AXUIElement) -> PressOutcome {
     classifyPress(AXUIElementPerformAction(element, kAXPressAction as CFString))
 }
 
+/// The action that scrolls an element into view, without a mouse wheel and without bringing the app forward.
+/// Safari offers it on page content; AppKit apps such as TextEdit and Finder do not.
+let scrollToVisibleAction = "AXScrollToVisible"
+
+func acceptsScrollToVisible(_ element: AXUIElement) -> Bool {
+    var names: CFArray?
+    guard AXUIElementCopyActionNames(element, &names) == .success else { return false }
+    return (names as? [String] ?? []).contains(scrollToVisibleAction)
+}
+
+func axScrollToVisible(_ element: AXUIElement) -> AXError {
+    AXUIElementPerformAction(element, scrollToVisibleAction as CFString)
+}
+
+/// Scrolls the element behind `ref`, or the nearest ancestor that offers the action, into view. False when
+/// nothing offered the action or the app refused it.
+@MainActor
+func scrollRefIntoView(pid: pid_t, ref: String) -> Bool {
+    guard let element = try? resolveRef(pid: pid, ref: ref),
+        let target = nearestAccepting(element, maxLevels: 5, parent: axParent, accepts: acceptsScrollToVisible)
+    else { return false }
+    return axScrollToVisible(target) == .success
+}
+
+/// Where the element behind `ref` is now.
+@MainActor
+func refCenter(pid: pid_t, ref: String) -> CGPoint? {
+    guard let element = try? resolveRef(pid: pid, ref: ref), let frame = currentFrame(element) else { return nil }
+    return CGPoint(x: frame.midX, y: frame.midY)
+}
+
 func axSetValue(_ element: AXUIElement, _ value: String) -> AXError {
     AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, value as CFString)
 }

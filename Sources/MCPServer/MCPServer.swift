@@ -239,6 +239,8 @@ enum AXOperation: Sendable {
     case press
     case setValue(String)
     case setSelected(Bool)
+    /// Scrolls the element into view through accessibility. Only by `ref`: a point has no element to name.
+    case scrollToVisible
 }
 
 /// An action done through the accessibility API alone: no mouse, no keyboard, so no need to activate the app.
@@ -272,6 +274,11 @@ func runAXRequest(_ request: AXRequest, options: ActionOptions) async throws -> 
             case .press: (2, "AXPress", acceptsPress)
             case .setValue: (2, "AXValue", { isSettable($0, kAXValueAttribute) })
             case .setSelected: (5, "AXSelected", { isSettable($0, kAXSelectedAttribute) })
+            case .scrollToVisible:
+                (
+                    5, "AXScrollToVisible (this app does not offer it: scroll with x, y and deltaY instead)",
+                    acceptsScrollToVisible
+                )
             }
         target = nearestAccepting(element, maxLevels: levels, parent: axParent, accepts: accepts)
         guard target != nil else { throw RefError.notAccepted(ref: ref, what: what) }
@@ -304,6 +311,7 @@ private func performAX(_ request: AXRequest, on target: AXUIElement?) -> String?
             return pressFailureMessage(axPress(target), ref: ref, pid: request.pid)
         case .setValue(let value): return failure(axSetValue(target, value), "Setting AXValue")
         case .setSelected(let selected): return failure(axSetSelected(target, selected), "Setting AXSelected")
+        case .scrollToVisible: return failure(axScrollToVisible(target), "AXScrollToVisible")
         }
     }
     guard let point = request.point else { return "No target" }
@@ -313,6 +321,7 @@ private func performAX(_ request: AXRequest, on target: AXUIElement?) -> String?
         case .setValue(let value):
             try setAccessibilityValue(pid: request.pid, at: point, value: value)
         case .setSelected(let selected): try setAccessibilitySelected(pid: request.pid, at: point, selected: selected)
+        case .scrollToVisible: return "Scrolling to an element needs a ref, not coordinates"
         }
         return nil
     } catch {
@@ -1352,7 +1361,11 @@ func buildCompactSummary(
         case 0: outcome = "Nothing new on screen."
         case let revealed?: outcome = "\(revealed) now on screen."
         }
-        summaryLine = "Scrolled deltaY=\(deltaY) at (\(x),\(y)). \(outcome)"
+        if let ref = params.arguments?["ref"]?.stringValue, !ref.isEmpty {
+            summaryLine = "Scrolled #\(normalizeRef(ref)) into view. \(outcome)"
+        } else {
+            summaryLine = "Scrolled deltaY=\(deltaY) at (\(x),\(y)). \(outcome)"
+        }
 
     case "handsfree_hover_and_traverse":
         let (x, y) = optionalPoint(from: params.arguments)
@@ -2158,6 +2171,8 @@ let serverInstructions = """
 
     A click by `ref` or `element` goes through the accessibility API when the element takes AXPress, without taking the user's focus; the summary's `method:` line says ax-press or synthetic-click. If ax-press changed nothing, repeat with synthetic: true.
 
+    handsfree_scroll_and_traverse with `ref` scrolls that element into view through accessibility, without bringing the app forward (`method: ax-scroll`). Only some apps offer it, such as Safari's page content; elsewhere it is an error and the wheel (x, y, deltaY) is the way.
+
     handsfree_type_and_traverse with `text` alone (up to 200 characters, one line, no pressKey) types into the app's focused field without bringing the app to the front; the `method:` line says pid-event. A minimized window takes no text: if nothing changed, repeat with activate: true.
     """
 
@@ -2252,6 +2267,7 @@ func setupAndStartServer() async throws -> Server {
             // --- Determine Action and Options from MCP Params ---
             var primaryAction: PrimaryAction = .traverseOnly
             var clickPoint: CGPoint?
+            var clickRef: String?  // the element a synthetic click aims at, when the call named one
             var clickDouble = false
             var clickRight = false
             var lastClickPoint: CGPoint?  // Track click location for screenshot annotation
@@ -2445,6 +2461,7 @@ func setupAndStartServer() async throws -> Server {
                         throw MCPError.invalidParams(RefError.noPosition(ref: targetId ?? "").localizedDescription)
                     }
                     clickPoint = rawPoint
+                    clickRef = targetId
                     clickDouble = isDoubleClick
                     clickRight = isRightClick
                     primaryAction = .input(action: .click(point: rawPoint))
@@ -2555,7 +2572,17 @@ func setupAndStartServer() async throws -> Server {
             if isDisruptive, params.name != openAppTool.name, let pid = pidForOptions {
                 await activateApp(pid: pid)
                 try InputGuard.shared.throwIfCancelled()
-                if let point = clickPoint {
+                if var point = clickPoint {
+                    // An element outside the window: the app may scroll it to us, which beats the wheel
+                    if let ref = clickRef, !getAllWindowBoundsFromAPI(pid: pid).contains(where: { $0.contains(point) })
+                    {
+                        let scrolled = await Task { @MainActor in scrollRefIntoView(pid: pid, ref: ref) }.value
+                        if scrolled {
+                            try? await Task.sleep(nanoseconds: 300_000_000)  // let the scroll finish
+                            point = await Task { @MainActor in refCenter(pid: pid, ref: ref) }.value ?? point
+                            fputs("log: click: scrolled \(ref) into view through accessibility\n", stderr)
+                        }
+                    }
                     guard let adjusted = await scrollIntoViewIfNeeded(pid: pid, point: point) else {
                         throw MCPError.internalError(
                             "Could not scroll the target at (\(Int(point.x)),\(Int(point.y))) into view, nothing was clicked. Scroll with handsfree_scroll_and_traverse, then click with fresh coordinates."
