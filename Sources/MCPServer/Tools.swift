@@ -63,17 +63,26 @@ private func modifiersProperty(_ when: String) -> Value {
     ])
 }
 
+/// What a client may assume about a tool. Every tool works on the user's own machine, so none is open-world.
+/// Reads change nothing; the others act on an app, and a few can lose data: closing a window, pressing a menu
+/// item (it may be "Delete"), replacing the clipboard.
+private let readsOnly = Tool.Annotations(readOnlyHint: true, openWorldHint: false)
+private let actsOnApp = Tool.Annotations(readOnlyHint: false, destructiveHint: false, openWorldHint: false)
+private let mayDestroy = Tool.Annotations(readOnlyHint: false, destructiveHint: true, openWorldHint: false)
+
 let openAppTool = Tool(
     name: "handsfree_open_application_and_traverse",
     description: "Opens or activates an app, then traverses its accessibility tree.",
     inputSchema: withCommonProperties(
-        schema(["identifier": property("string", "App name, path or bundle ID.")], required: ["identifier"]))
+        schema(["identifier": property("string", "App name, path or bundle ID.")], required: ["identifier"])),
+    annotations: actsOnApp
 )
 
 let listAppsTool = Tool(
     name: "handsfree_list_apps",
     description: "Lists running apps with their PIDs and windows, without activating anything.",
-    inputSchema: schema([:], required: [])
+    inputSchema: schema([:], required: []),
+    annotations: readsOnly
 )
 
 let clickTool = Tool(
@@ -116,7 +125,8 @@ let clickTool = Tool(
                         "string", "Optional. Key to press after the click and `text`, e.g. Return, Tab, Escape."),
                     "pressKeyModifiers": modifiersProperty("while pressing `pressKey`"),
                 ]) { a, _ in a },
-            required: ["pid"]))
+            required: ["pid"])),
+    annotations: actsOnApp
 )
 
 let typeTool = Tool(
@@ -138,7 +148,8 @@ let typeTool = Tool(
                 ),
                 "pressKey": property("string", "Optional. Key to press after typing, e.g. Return, Tab, Escape."),
                 "pressKeyModifiers": modifiersProperty("while pressing `pressKey`"),
-            ], required: ["pid", "text"]))
+            ], required: ["pid", "text"])),
+    annotations: actsOnApp
 )
 
 let pressKeyTool = Tool(
@@ -153,7 +164,8 @@ let pressKeyTool = Tool(
                     "Key to press, e.g. Return, Escape, Tab, up, down, left, right, PageUp, PageDown, Home, End, Delete, a, B. Special keys are case-insensitive."
                 ),
                 "modifierFlags": modifiersProperty("during the key press"),
-            ], required: ["pid", "keyName"]))
+            ], required: ["pid", "keyName"])),
+    annotations: actsOnApp
 )
 
 let scrollTool = Tool(
@@ -168,7 +180,8 @@ let scrollTool = Tool(
                 "deltaY": property(
                     "integer", "Vertical lines. Negative scrolls up (reveals content above), positive scrolls down."),
                 "deltaX": property("integer", "Optional. Horizontal lines. Negative scrolls left. Default 0."),
-            ], required: ["pid", "x", "y", "deltaY"]))
+            ], required: ["pid", "x", "y", "deltaY"])),
+    annotations: actsOnApp
 )
 
 let setValueTool = Tool(
@@ -179,7 +192,8 @@ let setValueTool = Tool(
         schema(
             ["pid": pidProperty, "ref": refProperty, "value": property("string", "String to write into the element.")]
                 .merging(pointProperties("the hit-test uses", xyNote: xyUnlessRef)) { a, _ in a },
-            required: ["pid", "value"]))
+            required: ["pid", "value"])),
+    annotations: actsOnApp
 )
 
 let pressAXTool = Tool(
@@ -190,7 +204,8 @@ let pressAXTool = Tool(
         schema(
             ["pid": pidProperty, "ref": refProperty]
                 .merging(pointProperties("the hit-test uses", xyNote: xyUnlessRef)) { a, _ in a },
-            required: ["pid"]))
+            required: ["pid"])),
+    annotations: actsOnApp
 )
 
 let setSelectedTool = Tool(
@@ -204,7 +219,8 @@ let setSelectedTool = Tool(
                 "selected": property("boolean", "Optional. true (default) selects, false deselects."),
             ]
             .merging(pointProperties("the hit-test uses", xyNote: xyUnlessRef)) { a, _ in a },
-            required: ["pid"]))
+            required: ["pid"])),
+    annotations: actsOnApp
 )
 
 let clipboardTool = Tool(
@@ -219,7 +235,8 @@ let clipboardTool = Tool(
             ]),
             "text": property("string", "The text to put on the clipboard. Required for write; \"\" empties it."),
         ],
-        required: ["action"])
+        required: ["action"]),
+    annotations: mayDestroy
 )
 
 let menuTool = Tool(
@@ -236,7 +253,8 @@ let menuTool = Tool(
                         "Menu titles from the menu bar down, in the app's language. [] lists the menu bar."),
                 ]),
             ],
-            required: ["pid", "path"]))
+            required: ["pid", "path"])),
+    annotations: mayDestroy
 )
 
 let windowTool = Tool(
@@ -259,7 +277,8 @@ let windowTool = Tool(
                 "width": property("number", "For resize: the new width."),
                 "height": property("number", "For resize: the new height."),
             ],
-            required: ["pid", "action"]))
+            required: ["pid", "action"])),
+    annotations: mayDestroy
 )
 
 let dragTool = Tool(
@@ -274,7 +293,8 @@ let dragTool = Tool(
                 "toX": property("number", "X of the drag end, from the dump."),
                 "toY": property("number", "Y of the drag end, from the dump."),
                 "duration": property("number", "Seconds the drag takes (default 0.5)."),
-            ], required: ["pid", "fromX", "fromY", "toX", "toY"]))
+            ], required: ["pid", "fromX", "fromY", "toX", "toY"])),
+    annotations: actsOnApp
 )
 
 let hoverTool = Tool(
@@ -284,13 +304,15 @@ let hoverTool = Tool(
     inputSchema: withCommonProperties(
         schema(
             ["pid": pidProperty].merging(pointProperties("the pointer rests on")) { a, _ in a },
-            required: ["pid", "x", "y"]))
+            required: ["pid", "x", "y"])),
+    annotations: actsOnApp
 )
 
 let refreshTool = Tool(
     name: "handsfree_refresh_traversal",
     description: "Traverses the app's accessibility tree without acting.",
-    inputSchema: withCommonProperties(schema(["pid": pidProperty], required: ["pid"]))
+    inputSchema: withCommonProperties(schema(["pid": pidProperty], required: ["pid"])),
+    annotations: readsOnly
 )
 
 let allTools = [
