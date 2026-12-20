@@ -165,7 +165,8 @@ These can be passed to any tool to override default behavior. The server compute
 - `onlyVisibleElements` (boolean): Keep only elements inside the app's windows, plus menus. Smaller dump, same speed
 - `delayAfterAction` (number): Delay in seconds after performing the action
 - `waitFor` (string): After the action, wait until an element containing this text appears. On timeout the call is an error and still returns the last dump
-- `waitTimeout` (number): Seconds to wait for `waitFor` (default 5, max 15)
+- `waitForGone` (string): After the action, wait until no element contains this text (a spinner, "Loading…"). Not together with `waitFor`; same timeout and error on timeout
+- `waitTimeout` (number): Seconds to wait for `waitFor` or `waitForGone` (default 5, max 15)
 
 `handsfree_list_apps` takes none of these, and `handsfree_find` takes none either.
 

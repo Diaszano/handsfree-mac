@@ -1,4 +1,5 @@
 import Foundation
+import MCP
 
 /// True when some element's text contains `text`, ignoring case.
 func containsElement(_ response: ResponseData, text: String) -> Bool {
@@ -21,10 +22,29 @@ func waitBudget(requested: Double, elapsed: Double, watchdog: Double) -> Double 
     max(0.5, min(requested, watchdog - 3 - elapsed))
 }
 
-/// Traverses until an element containing `text` shows up, the timeout passes or `shouldStop` says so (Esc).
-/// Always hands back the last traversal, so a timeout still reports what is on screen.
+/// What to wait for, from `waitFor` (appear) or `waitForGone` (disappear); an empty text counts as absent.
+func waitTarget(waitFor: String?, waitForGone: String?) throws -> (text: String, appear: Bool)? {
+    switch (waitFor.flatMap { $0.isEmpty ? nil : $0 }, waitForGone.flatMap { $0.isEmpty ? nil : $0 }) {
+    case (let text?, nil): return (text, true)
+    case (nil, let text?): return (text, false)
+    case (nil, nil): return nil
+    default: throw MCPError.invalidParams("Pass waitFor or waitForGone, not both")
+    }
+}
+
+/// The summary's `wait:` line.
+func waitNote(text: String, appear: Bool, met: Bool, timeout: Double) -> String {
+    let seconds = String(format: "%g", timeout)
+    if appear { return met ? "'\(text)' appeared" : "timed out after \(seconds)s waiting for '\(text)'" }
+    return met ? "'\(text)' disappeared" : "timed out after \(seconds)s waiting for '\(text)' to disappear"
+}
+
+/// Traverses until an element containing `text` shows up (or, with `appear: false`, until none does), the timeout
+/// passes or `shouldStop` says so (Esc). Always hands back the last traversal, so a timeout still reports what is
+/// on screen. `found` says the wait was met.
 func waitForElement(
-    text: String, timeout: Double, pollNanoseconds: UInt64 = 250_000_000, shouldStop: () -> Bool = { false },
+    text: String, appear: Bool = true, timeout: Double, pollNanoseconds: UInt64 = 250_000_000,
+    shouldStop: () -> Bool = { false },
     traverse: () async -> ResponseData?
 ) async -> (found: Bool, last: ResponseData?) {
     let deadline = Date().addingTimeInterval(timeout)
@@ -32,7 +52,7 @@ func waitForElement(
     while true {
         if let current = await traverse() {
             last = current
-            if containsElement(current, text: text) { return (true, last) }
+            if containsElement(current, text: text) == appear { return (true, last) }
         }
         if shouldStop() || Date() >= deadline { return (false, last) }
         try? await Task.sleep(nanoseconds: pollNanoseconds)

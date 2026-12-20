@@ -2162,7 +2162,7 @@ let serverInstructions = """
 
     A container lists at most 200 children and a dump at most 2000 elements: scroll to reach the rest.
 
-    Pass waitFor to any tool to wait for content that loads after the action instead of guessing a delay. Calls run one at a time, so a call that waits holds the next one until it ends.
+    Pass waitFor to any tool to wait for content that loads after the action instead of guessing a delay, or waitForGone to wait for a spinner or 'Loading…' to disappear. Calls run one at a time, so a call that waits holds the next one until it ends.
 
     Targets: prefer `ref`, the id at the end of a dump line (#e42 → ref: "e42"), in click, press_ax, set_value and set_selected. It names the element itself, wherever it has moved, and lasts while the element keeps appearing in reads; a stale ref is an error that asks for a new read. Otherwise use `element` to match by text, or pass x, y, w, h from the dump unchanged (the tool clicks the center). Never derive coordinates from the screenshot: its pixels are not screen coordinates.
 
@@ -2329,7 +2329,9 @@ func setupAndStartServer() async throws -> Server {
             // nil = default policy (see shouldCaptureScreenshot); parsed before any action so a bad value fails the call
             let includeScreenshot = try getOptionalBool(from: params.arguments, key: "includeScreenshot")
             let inlineScreenshot = try getOptionalBool(from: params.arguments, key: "inlineScreenshot") ?? false
-            let waitFor = try getOptionalString(from: params.arguments, key: "waitFor")
+            let waitGoal = try waitTarget(
+                waitFor: try getOptionalString(from: params.arguments, key: "waitFor"),
+                waitForGone: try getOptionalString(from: params.arguments, key: "waitForGone"))
             let waitTimeout = clampedWaitTimeout(try getOptionalDouble(from: params.arguments, key: "waitTimeout"))
 
             // Track whether this tool returns a diff (click/type/press) or full traversal (open/refresh)
@@ -2743,7 +2745,7 @@ func setupAndStartServer() async throws -> Server {
 
             // --- Wait for content that loads after the action (the guard stays engaged meanwhile) ---
             var waitNote: String?
-            if let waitFor, !waitFor.isEmpty, actionResult.primaryActionError == nil, toolResponseIsTree(menuResult),
+            if let waitGoal, actionResult.primaryActionError == nil, toolResponseIsTree(menuResult),
                 let waitPid = options.pidForTraversal ?? actionResult.traversalPid ?? actionResult.openResult?.pid
             {
                 let onlyVisible = options.onlyVisibleElements
@@ -2755,17 +2757,16 @@ func setupAndStartServer() async throws -> Server {
                         requested: waitTimeout, elapsed: Date().timeIntervalSince(callStart),
                         watchdog: InputGuard.shared.watchdogTimeout) : waitTimeout
                 let waited = await waitForElement(
-                    text: waitFor, timeout: waitTimeout, shouldStop: { guarded && InputGuard.shared.wasCancelled }
+                    text: waitGoal.text, appear: waitGoal.appear, timeout: waitTimeout,
+                    shouldStop: { guarded && InputGuard.shared.wasCancelled }
                 ) {
                     try? await Task { @MainActor in
                         try traverseApp(pid: waitPid, onlyVisibleElements: onlyVisible)
                     }.value
                 }
                 if let last = waited.last { actionResult.traversalAfter = last }
-                waitNote =
-                    waited.found
-                    ? "'\(waitFor)' appeared"
-                    : "timed out after \(String(format: "%g", waitTimeout))s waiting for '\(waitFor)'"
+                waitNote = handsfree_mac.waitNote(
+                    text: waitGoal.text, appear: waitGoal.appear, met: waited.found, timeout: waitTimeout)
             }
 
             // --- Disengage input guard and check for late cancellation ---
