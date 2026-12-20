@@ -6,6 +6,10 @@ import MCP
 /// Properties every tool accepts, appended to each tool's own schema.
 let commonToolProperties: [String: Value] = [
     "includeScreenshot": property("boolean", "Save a PNG of the window (default: only on open and on errors)."),
+    "inlineScreenshot": property(
+        "boolean",
+        "Also put the window's PNG in the answer, at most 1280 px wide, for clients that cannot open files. Costs tokens (default false)."
+    ),
     "onlyVisibleElements": property(
         "boolean", "Only elements inside the app's windows, plus menus: smaller dump, same speed."),
     "delayAfterAction": property("number", "Seconds to wait after the action (default 0.2)."),

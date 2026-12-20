@@ -19,6 +19,7 @@ import sys
 import threading
 import time
 import argparse
+import base64
 import queue
 import re
 import tempfile
@@ -150,7 +151,9 @@ class MCPClient:
         content = result.get("content", [])
         text = content[0].get("text", "") if content else ""
         print(f"[client] ← tools/call {name} done", flush=True)
-        return ToolResult(text)
+        parsed = ToolResult(text)
+        parsed.images = [c for c in content if c.get("type") == "image"]
+        return parsed
 
     def close(self):
         try:
@@ -175,6 +178,7 @@ class ToolResult:
     """Parses the compact text summary returned by MCP tools."""
     def __init__(self, text: str):
         self.raw = text
+        self.images: list = []  # the answer's image items, when it has any
         self._fields = {}
         for line in text.split("\n"):
             if ": " in line and not line.startswith("  "):
@@ -863,6 +867,25 @@ def _frontmost() -> str:
     return subprocess.run(["osascript", "-e", script], capture_output=True, text=True).stdout.strip()
 
 
+def test_inline_screenshot(client: MCPClient, pid: int) -> bool:
+    section("Test: inlineScreenshot")
+    plain = client.call_tool("handsfree_refresh_traversal", {"pid": pid})
+    inline = client.call_tool("handsfree_refresh_traversal", {"pid": pid, "inlineScreenshot": True})
+    image = inline.images[0] if inline.images else {}
+    png = base64.b64decode(image.get("data", ""))
+    width = int.from_bytes(png[16:20], "big") if png[:8] == b"\x89PNG\r\n\x1a\n" else 0
+    checks = [
+        ("without the flag the answer has no image", not plain.images),
+        ("with it the answer has one image item", len(inline.images) == 1),
+        ("the image is a PNG", image.get("mimeType") == "image/png" and width > 0),
+        (f"the image is at most 1280 px wide ({width})", 0 < width <= 1280),
+        ("the saved screenshot is still listed", "screenshot:" in inline.raw),
+    ]
+    for name, passed in checks:
+        (ok if passed else fail)(name)
+    return all(passed for _, passed in checks)
+
+
 def test_find(client: MCPClient, pid: int) -> bool:
     section("Test: find")
     before = _frontmost()
@@ -1320,7 +1343,7 @@ def main():
     parser = argparse.ArgumentParser(description="MCP server test client")
     parser.add_argument("--test", choices=[
         "all", "tools", "open", "click", "refresh", "type", "press", "scroll", "cap", "visible",
-        "modifiers", "ax", "badmod", "paste", "concurrent", "bare_argv0", "apps", "find", "menu", "clipboard", "window", "drag", "hover", "browser", "electron",
+        "modifiers", "ax", "badmod", "paste", "concurrent", "bare_argv0", "apps", "find", "inline", "menu", "clipboard", "window", "drag", "hover", "browser", "electron",
     ], default="all", help="'browser' (opens Safari) and 'bare_argv0' (starts a second server) are not part of 'all'")
     parser.add_argument("--app", default="TextEdit",
                         help="App to open for tests (default: TextEdit)")
@@ -1390,7 +1413,7 @@ def main():
 
         for name, test in (
             ("modifiers", test_modifiers), ("ax", test_ax_tools), ("badmod", test_invalid_modifier),
-            ("paste", test_paste), ("apps", test_list_apps), ("find", test_find), ("menu", test_menu), ("clipboard", test_clipboard),
+            ("paste", test_paste), ("apps", test_list_apps), ("find", test_find), ("inline", test_inline_screenshot), ("menu", test_menu), ("clipboard", test_clipboard),
             ("window", test_window),
             ("drag", test_drag), ("hover", test_hover), ("concurrent", test_concurrent),
         ):

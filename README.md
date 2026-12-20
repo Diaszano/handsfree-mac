@@ -148,6 +148,7 @@ If the action completed but saving the tree fails, the response has `isError: tr
 **Common optional parameters** (accepted by every tool except `handsfree_list_apps`, `handsfree_clipboard` and `handsfree_find`):
 
 - `includeScreenshot` (boolean): save a PNG of the target window. By default it is only saved by `handsfree_open_application_and_traverse` and when the call fails; pass `true` to always save one, `false` to never.
+- `inlineScreenshot` (boolean): also put the window's PNG in the answer as a second item (an image, at most 1280 px wide; the saved file stays full size), for clients that cannot open files. It implies a capture, and an image costs tokens to read. Default `false`.
 - `onlyVisibleElements` (boolean): keep only elements inside the app's windows, plus menus (smaller dump, same speed).
 - `delayAfterAction` (number): delay in seconds after the action.
 - `waitFor` (string): after the action, wait until an element containing this text appears. On timeout the call is an error and still returns the last dump.

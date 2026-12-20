@@ -626,7 +626,8 @@ func helperPath(executable: URL?) -> String? {
 /// by macOS — dies with the subprocess instead of spinning at ~19% CPU forever
 /// in the parent MCP server process.
 func captureWindowScreenshot(
-    pid: pid_t, outputPath: String, clickPoint: CGPoint? = nil, traversalWindowBounds: CGRect? = nil
+    pid: pid_t, outputPath: String, clickPoint: CGPoint? = nil, traversalWindowBounds: CGRect? = nil,
+    maxWidth: Int? = nil
 ) -> String? {
     // Get the list of windows for this PID
     guard
@@ -690,6 +691,7 @@ func captureWindowScreenshot(
 
     // Build arguments for the subprocess
     var helperArgs = [String(windowID), outputPath]
+    if let maxWidth { helperArgs += ["--max-width", String(maxWidth)] }
 
     if let clickPoint = clickPoint, let boundsDict = windowBoundsDict {
         var windowRect = CGRect.zero
@@ -2184,8 +2186,20 @@ func toolResponseIsTree(_ menuResult: MenuResult?) -> Bool {
 }
 
 /// Screenshots cost tokens to view and a subprocess to take, so they are opt-in except where they help most.
-func shouldCaptureScreenshot(toolName: String, requested: Bool?, isError: Bool) -> Bool {
-    requested ?? (isError || toolName == "handsfree_open_application_and_traverse")
+/// `inline` (the image goes in the answer) needs the capture whatever `requested` says.
+func shouldCaptureScreenshot(toolName: String, requested: Bool?, isError: Bool, inline: Bool = false) -> Bool {
+    inline || (requested ?? (isError || toolName == "handsfree_open_application_and_traverse"))
+}
+
+/// The widest image put in an answer: wider ones cost more tokens than they help.
+let inlineScreenshotMaxWidth = 1280
+
+/// The picture to put in the answer: the helper's reduced copy when it made one, else the saved file itself.
+func inlineImageContent(savedPath: String) -> Tool.Content? {
+    let small = (savedPath as NSString).deletingPathExtension + ".small.png"
+    let path = FileManager.default.fileExists(atPath: small) ? small : savedPath
+    guard let data = FileManager.default.contents(atPath: path) else { return nil }
+    return .image(data: data.base64EncodedString(), mimeType: "image/png", annotations: nil, _meta: nil)
 }
 
 // Async helper function to set up and start the server
@@ -2314,6 +2328,7 @@ func setupAndStartServer() async throws -> Server {
 
             // nil = default policy (see shouldCaptureScreenshot); parsed before any action so a bad value fails the call
             let includeScreenshot = try getOptionalBool(from: params.arguments, key: "includeScreenshot")
+            let inlineScreenshot = try getOptionalBool(from: params.arguments, key: "inlineScreenshot") ?? false
             let waitFor = try getOptionalString(from: params.arguments, key: "waitFor")
             let waitTimeout = clampedWaitTimeout(try getOptionalDouble(from: params.arguments, key: "waitTimeout"))
 
@@ -2874,7 +2889,7 @@ func setupAndStartServer() async throws -> Server {
             // Use the effective PID (could be app-switched)
             let screenshotPid = toolResponse.appSwitchPid ?? toolResponse.traversalPid ?? options.pidForTraversal
             let wantsScreenshot = shouldCaptureScreenshot(
-                toolName: params.name, requested: includeScreenshot, isError: isError)
+                toolName: params.name, requested: includeScreenshot, isError: isError, inline: inlineScreenshot)
             // Without the permission macOS hands back an empty image: say so instead (never ask: that opens a dialog)
             let screenshotNote =
                 wantsScreenshot
@@ -2882,7 +2897,8 @@ func setupAndStartServer() async throws -> Server {
             if wantsScreenshot, screenshotNote == nil, let pid = screenshotPid {
                 screenshotPath = captureWindowScreenshot(
                     pid: pid, outputPath: screenshotFilepath, clickPoint: lastClickPoint,
-                    traversalWindowBounds: toolResponse.windowBounds)
+                    traversalWindowBounds: toolResponse.windowBounds,
+                    maxWidth: inlineScreenshot ? inlineScreenshotMaxWidth : nil)
             }
 
             let summary = buildCompactSummary(
@@ -2890,7 +2906,11 @@ func setupAndStartServer() async throws -> Server {
                 fileSize: resultTextString.utf8.count, screenshotPath: screenshotPath, writeError: writeError,
                 fileText: resultTextString, waitNote: waitNote, screenshotNote: screenshotNote)
 
-            return .init(content: [.text(text: summary, annotations: nil, _meta: nil)], isError: isError)
+            var content: [Tool.Content] = [.text(text: summary, annotations: nil, _meta: nil)]
+            if inlineScreenshot, let screenshotPath, let image = inlineImageContent(savedPath: screenshotPath) {
+                content.append(image)
+            }
+            return .init(content: content, isError: isError)
 
         } catch is InputGuardCancelled {
             // Cleanup is shared by all exit paths through defer.
