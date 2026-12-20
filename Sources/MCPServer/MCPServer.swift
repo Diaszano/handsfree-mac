@@ -79,6 +79,15 @@ func getOptionalInt(from args: [String: Value]?, key: String) throws -> Int? {
     return intValue
 }
 
+/// A string argument: nil when absent or null, an error for any other type (a number would be ignored otherwise).
+func getOptionalString(from args: [String: Value]?, key: String) throws -> String? {
+    guard let value = args?[key], !value.isNull else { return nil }
+    guard let string = value.stringValue else {
+        throw MCPError.invalidParams("Invalid type for string argument: '\(key)', expected String, got \(value)")
+    }
+    return string
+}
+
 func getOptionalBool(from args: [String: Value]?, key: String) throws -> Bool? {
     guard let value = args?[key] else { return nil }  // Key not present
     if value.isNull { return nil }  // Explicit null
@@ -246,7 +255,7 @@ struct AXRequest: Sendable {
 }
 
 func makeAXRequest(from args: [String: Value]?, pid: pid_t, operation: AXOperation) throws -> AXRequest {
-    if let ref = args?["ref"]?.stringValue, !ref.isEmpty {
+    if let ref = try getOptionalString(from: args, key: "ref"), !ref.isEmpty {
         return AXRequest(pid: pid, ref: normalizeRef(ref), point: nil, operation: operation)
     }
     guard try getOptionalDouble(from: args, key: "x") != nil, try getOptionalDouble(from: args, key: "y") != nil
@@ -2271,7 +2280,7 @@ func setupAndStartServer() async throws -> Server {
 
             // nil = default policy (see shouldCaptureScreenshot); parsed before any action so a bad value fails the call
             let includeScreenshot = try getOptionalBool(from: params.arguments, key: "includeScreenshot")
-            let waitFor = params.arguments?["waitFor"]?.stringValue
+            let waitFor = try getOptionalString(from: params.arguments, key: "waitFor")
             let waitTimeout = clampedWaitTimeout(try getOptionalDouble(from: params.arguments, key: "waitTimeout"))
 
             // Track whether this tool returns a diff (click/type/press) or full traversal (open/refresh)
@@ -2318,10 +2327,10 @@ func setupAndStartServer() async throws -> Server {
                 let requireUnique = try getOptionalBool(from: params.arguments, key: "requireUniqueMatch") ?? false
                 let isDoubleClick = try getOptionalBool(from: params.arguments, key: "doubleClick") ?? false
                 let isRightClick = try getOptionalBool(from: params.arguments, key: "rightClick") ?? false
-                let elementSearch = params.arguments?["element"]?.stringValue
-                let roleFilter = params.arguments?["role"]?.stringValue
+                let elementSearch = try getOptionalString(from: params.arguments, key: "element")
+                let roleFilter = try getOptionalString(from: params.arguments, key: "role")
 
-                let refArgument = (params.arguments?["ref"]?.stringValue).flatMap {
+                let refArgument = (try getOptionalString(from: params.arguments, key: "ref")).flatMap {
                     $0.isEmpty ? nil : normalizeRef($0)
                 }
                 let forceSynthetic = try getOptionalBool(from: params.arguments, key: "synthetic") ?? false
@@ -2385,7 +2394,7 @@ func setupAndStartServer() async throws -> Server {
 
                 // Optional chained actions: type text and/or press a key after the click. Parsed before anything
                 // is pressed: an argument error after the press would invite a retry that presses twice
-                if let textToType = params.arguments?["text"]?.stringValue, !textToType.isEmpty {
+                if let textToType = try getOptionalString(from: params.arguments, key: "text"), !textToType.isEmpty {
                     let paste = try getOptionalBool(from: params.arguments, key: "paste")
                     let input = await textInputAction(textToType, requested: paste)
                     additionalActions.append(input.action)
@@ -2394,7 +2403,7 @@ func setupAndStartServer() async throws -> Server {
                         pressedWithModifiers = true
                     }
                 }
-                if let keyName = params.arguments?["pressKey"]?.stringValue, !keyName.isEmpty {
+                if let keyName = try getOptionalString(from: params.arguments, key: "pressKey"), !keyName.isEmpty {
                     let keyFlags = try parseFlags(from: params.arguments?["pressKeyModifiers"])
                     pressedWithModifiers = pressedWithModifiers || !keyFlags.isEmpty
                     additionalActions.append(.press(keyName: await resolveKeyName(keyName), flags: keyFlags))
@@ -2451,9 +2460,8 @@ func setupAndStartServer() async throws -> Server {
                 let text = try getRequiredString(from: params.arguments, key: "text")
                 let paste = try getOptionalBool(from: params.arguments, key: "paste")
                 let activate = try getOptionalBool(from: params.arguments, key: "activate") ?? false
-                if typesByPid(
-                    text: text, paste: paste, pressKey: params.arguments?["pressKey"]?.stringValue, activate: activate)
-                {
+                let pressKey = try getOptionalString(from: params.arguments, key: "pressKey")
+                if typesByPid(text: text, paste: paste, pressKey: pressKey, activate: activate) {
                     pidText = text
                     clickMethod = "pid-event"
                     primaryAction = .traverseOnly
@@ -2470,7 +2478,7 @@ func setupAndStartServer() async throws -> Server {
                 hasDiff = true
 
                 // Optional chained press after typing
-                if let keyName = params.arguments?["pressKey"]?.stringValue, !keyName.isEmpty {
+                if let keyName = pressKey, !keyName.isEmpty {
                     let keyFlags = try parseFlags(from: params.arguments?["pressKeyModifiers"])
                     pressedWithModifiers = pressedWithModifiers || !keyFlags.isEmpty
                     additionalActions.append(.press(keyName: await resolveKeyName(keyName), flags: keyFlags))
