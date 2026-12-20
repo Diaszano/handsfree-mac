@@ -75,6 +75,13 @@ func planPressKey(_ args: [String: Value]?, pid: pid_t?) throws -> CallPlan {
 
 func planScroll(_ args: [String: Value]?, pid: pid_t?) throws -> CallPlan {
     let pid = try requirePid(pid, for: "scroll")
+    // An element to bring into view: accessibility does it, with no wheel and no activation
+    if let ref = try getOptionalString(from: args, key: "ref"), !ref.isEmpty {
+        var plan = actingPlan(.traverseOnly, pid: pid)
+        plan.axRequest = AXRequest(pid: pid, ref: normalizeRef(ref), point: nil, operation: .scrollToVisible)
+        plan.method = "ax-scroll"
+        return plan
+    }
     let x = try getRequiredDouble(from: args, key: "x")
     let y = try getRequiredDouble(from: args, key: "y")
     let deltaY = try getRequiredInt(from: args, key: "deltaY")

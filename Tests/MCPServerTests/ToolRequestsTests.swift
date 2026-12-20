@@ -193,3 +193,24 @@ struct ClickArgumentsTests {
         #expect(try parseClick(["x": 1, "y": 2, "text": ""]).text == nil)
     }
 }
+
+struct ScrollByRefTests {
+    @Test func test_planScroll_refNeedsNoCoordinates() throws {
+        let plan = try planScroll(["ref": "#e9"], pid: 42)
+        #expect(plan.axRequest?.ref == "e9" && plan.axRequest?.point == nil)
+        #expect(plan.method == "ax-scroll" && plan.hasDiff && plan.traverseBefore)
+        if case .scrollToVisible? = plan.axRequest?.operation {} else { Issue.record("expected scrollToVisible") }
+    }
+
+    @Test func test_planScroll_withoutRefKeepsTheOldRequirements() {
+        func message(_ args: [String: Value]) -> String {
+            do {
+                _ = try planScroll(args, pid: 42)
+                return ""
+            } catch { return "\(error)" }
+        }
+        #expect(message([:]).contains("'x'"))
+        #expect(message(["x": 1, "y": 1]).contains("'deltaY'"))
+        #expect(message(["ref": ""]).contains("'x'"), "an empty ref is no ref")
+    }
+}

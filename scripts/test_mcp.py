@@ -1124,6 +1124,18 @@ def test_browser(client: MCPClient) -> bool:
     checks.append((f"click by ref then text types into the page's field ({typed.raw.split('summary:')[-1][:90] if typed else 'no field'!r}, field now {value!r})",
                    "abc123" in value))
     checks.append((f"the user's app is in front again afterwards (now {frontmost_app()})", frontmost_app() == front))
+    # Scroll an element into view by ref: the page moves with no wheel, and Safari stays in the background
+    far_text = [e for e in _elements(client, pid) if e["text"].startswith("LINHA-") and "width" in e][-1]["text"]
+    far_line = line(far_text)
+    front = to_background()
+    scrolled, seen = watch_front(
+        lambda: client.call_tool("handsfree_scroll_and_traverse", {"pid": pid, "ref": far_line["ref"]}))
+    time.sleep(0.5)
+    near_line = line(far_text)
+    checks.append((f"{far_text} starts off screen", bool(far_line and not far_line["in_viewport"])))
+    checks.append((f"scroll by ref brings {far_text} on screen ({scrolled.summary!r})",
+                   "method: ax-scroll" in scrolled.raw and bool(near_line and near_line["in_viewport"])))
+    checks.append((f"scroll by ref leaves the front app alone (saw {sorted(seen)})", seen == {front}))
     stale = click({"ref": "e999999"})
     checks.append(("a stale ref is an error, nothing is clicked", "ref e999999 is not in the last read" in stale.raw))
 

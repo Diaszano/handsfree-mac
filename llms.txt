@@ -64,8 +64,9 @@ Presses a keyboard key with optional modifiers.
 Scrolls at a given position within the target application.
 
 - `pid` (number, required): Process ID of the target application
-- `x`, `y` (number, required): Coordinates for the scroll location
-- `deltaY` (integer, required): Vertical scroll in lines. Negative = scroll up, positive = scroll down. A point outside every window of the app is an error
+- `ref` (string, optional): Element id from the dump to scroll into view through the accessibility API (`AXScrollToVisible`), without bringing the app forward; the summary says `method: ax-scroll`. Only some apps offer it (Safari's page content does; TextEdit and Finder do not, and the call is an error). With `ref`, `x`, `y` and `deltaY` are not needed
+- `x`, `y` (number, required without `ref`): Coordinates for the scroll location
+- `deltaY` (integer, required without `ref`): Vertical scroll in lines. Negative = scroll up, positive = scroll down. A point outside every window of the app is an error
 - `deltaX` (integer, optional): Horizontal scroll in lines. Negative = left, positive = right
 
 ### 6. handsfree_set_value_and_traverse

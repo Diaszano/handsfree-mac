@@ -170,17 +170,22 @@ let pressKeyTool = Tool(
 
 let scrollTool = Tool(
     name: "handsfree_scroll_and_traverse",
-    description: "Scrolls with the mouse wheel at x/y.",
+    description:
+        "Scrolls with the mouse wheel at x/y, or, with `ref`, scrolls that element into view through the accessibility API without bringing the app forward (the summary says `method: ax-scroll`). Only some apps offer it, Safari's page content among them; elsewhere use x, y and deltaY.",
     inputSchema: withCommonProperties(
         schema(
             [
                 "pid": pidProperty,
-                "x": property("number", "X of the scroll location."),
-                "y": property("number", "Y of the scroll location."),
+                "ref": property(
+                    "string", "Element id from the dump to scroll into view; x, y and deltaY are then not needed."),
+                "x": property("number", "X of the scroll location. Required without ref."),
+                "y": property("number", "Y of the scroll location. Required without ref."),
                 "deltaY": property(
-                    "integer", "Vertical lines. Negative scrolls up (reveals content above), positive scrolls down."),
+                    "integer",
+                    "Vertical lines. Negative scrolls up (reveals content above), positive scrolls down. Required without ref."
+                ),
                 "deltaX": property("integer", "Optional. Horizontal lines. Negative scrolls left. Default 0."),
-            ], required: ["pid", "x", "y", "deltaY"])),
+            ], required: ["pid"])),
     annotations: actsOnApp
 )
 
