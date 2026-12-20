@@ -85,3 +85,23 @@ struct ElementActionsTests {
         #expect(classifyPress(.cannotComplete) == .ambiguous("AXError -25204"))
     }
 }
+
+struct WalkBudgetTests {
+    // The app's own process is an element that always exists; two distinct ones are enough for the budget
+    private func elements(_ count: Int) -> [AXUIElement] {
+        (0..<count).map { AXUIElementCreateApplication(pid_t(1000 + $0)) }
+    }
+
+    @Test func test_walkBudget_visitsEachElementOnce() {
+        let budget = WalkBudget()
+        let element = elements(1)[0]
+        #expect(budget.visit(element))
+        #expect(!budget.visit(element))
+    }
+
+    @Test func test_walkBudget_stopsAtTheLimit() {
+        let budget = WalkBudget(limit: 3)
+        let all = elements(5)
+        #expect(all.map { budget.visit($0) } == [true, true, true, false, false])
+    }
+}

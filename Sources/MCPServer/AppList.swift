@@ -39,7 +39,7 @@ func collectApps() -> [AppInfo] {
             var windowsRef: CFTypeRef?
             AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &windowsRef)
             let windows = (windowsRef as? [AXUIElement] ?? []).compactMap { window -> AppWindowInfo? in
-                guard let frame = getAXElementFrame(window) else { return nil }
+                guard let frame = currentFrame(window, allowEmpty: true) else { return nil }
                 var titleRef: CFTypeRef?
                 AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &titleRef)
                 return AppWindowInfo(title: titleRef as? String ?? "", frame: frame)

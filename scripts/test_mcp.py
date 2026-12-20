@@ -21,6 +21,7 @@ import time
 import argparse
 import queue
 import re
+import tempfile
 from typing import Any, Optional
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -32,13 +33,15 @@ SERVER_BIN = os.path.join(PROJECT_ROOT, ".build", "debug", "handsfree-mac")
 # ---------------------------------------------------------------------------
 
 class MCPClient:
-    def __init__(self, binary: str, timeout: float = 30.0):
+    def __init__(self, binary: str, timeout: float = 30.0, argv0: Optional[str] = None, cwd: Optional[str] = None):
         print(f"[client] Spawning server: {binary}", flush=True)
         if not os.path.exists(binary):
             raise FileNotFoundError(f"Server binary not found: {binary}")
         self.timeout = timeout
         self.proc = subprocess.Popen(
-            [binary],
+            [argv0 or binary],
+            executable=binary,
+            cwd=cwd,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -982,6 +985,21 @@ def test_concurrent(client: MCPClient, pid: int) -> bool:
     return all(passed for _, passed in checks)
 
 
+def test_bare_argv0() -> bool:
+    """A server started by bare name (as through PATH) from another folder still finds screenshot-helper."""
+    section("Test: screenshot works when the server is started by bare name")
+    with tempfile.TemporaryDirectory() as elsewhere:
+        client = MCPClient(SERVER_BIN, argv0="handsfree-mac", cwd=elsewhere)
+        try:
+            client.initialize()
+            result = client.call_tool("handsfree_open_application_and_traverse", {"identifier": "TextEdit"})
+        finally:
+            client.close()
+    passed = "screenshot:" in result.raw
+    (ok if passed else fail)("the summary carries a screenshot path" if passed else f"no screenshot line: {result.raw[:300]}")
+    return passed
+
+
 def test_browser(client: MCPClient) -> bool:
     """Scroll direction and click auto-scroll against scripts/fixtures/long.html in Safari. Opens Safari."""
     section("Test: scrolling in a browser (Safari)")
@@ -1269,8 +1287,8 @@ def main():
     parser = argparse.ArgumentParser(description="MCP server test client")
     parser.add_argument("--test", choices=[
         "all", "tools", "open", "click", "refresh", "type", "press", "scroll", "cap", "visible",
-        "modifiers", "ax", "badmod", "paste", "concurrent", "apps", "menu", "clipboard", "window", "drag", "hover", "browser", "electron",
-    ], default="all", help="'browser' opens Safari and is not part of 'all'")
+        "modifiers", "ax", "badmod", "paste", "concurrent", "bare_argv0", "apps", "menu", "clipboard", "window", "drag", "hover", "browser", "electron",
+    ], default="all", help="'browser' (opens Safari) and 'bare_argv0' (starts a second server) are not part of 'all'")
     parser.add_argument("--app", default="TextEdit",
                         help="App to open for tests (default: TextEdit)")
     parser.add_argument("--search", default=None,
@@ -1354,6 +1372,9 @@ def main():
 
         if args.test == "browser":
             results.append(("browser", test_browser(client)))
+
+        if args.test == "bare_argv0":
+            results.append(("bare_argv0", test_bare_argv0()))
 
         # Summary
         section("Summary")

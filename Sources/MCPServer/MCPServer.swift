@@ -79,6 +79,15 @@ func getOptionalInt(from args: [String: Value]?, key: String) throws -> Int? {
     return intValue
 }
 
+/// A string argument: nil when absent or null, an error for any other type (a number would be ignored otherwise).
+func getOptionalString(from args: [String: Value]?, key: String) throws -> String? {
+    guard let value = args?[key], !value.isNull else { return nil }
+    guard let string = value.stringValue else {
+        throw MCPError.invalidParams("Invalid type for string argument: '\(key)', expected String, got \(value)")
+    }
+    return string
+}
+
 func getOptionalBool(from args: [String: Value]?, key: String) throws -> Bool? {
     guard let value = args?[key] else { return nil }  // Key not present
     if value.isNull { return nil }  // Explicit null
@@ -246,7 +255,7 @@ struct AXRequest: Sendable {
 }
 
 func makeAXRequest(from args: [String: Value]?, pid: pid_t, operation: AXOperation) throws -> AXRequest {
-    if let ref = args?["ref"]?.stringValue, !ref.isEmpty {
+    if let ref = try getOptionalString(from: args, key: "ref"), !ref.isEmpty {
         return AXRequest(pid: pid, ref: normalizeRef(ref), point: nil, operation: operation)
     }
     guard try getOptionalDouble(from: args, key: "x") != nil, try getOptionalDouble(from: args, key: "y") != nil
@@ -521,7 +530,7 @@ func getAllWindowBoundsFromAPI(pid: pid_t) -> [CGRect] {
     guard AXUIElementCopyAttributeValue(appElement, "AXWindows" as CFString, &windowsRef) == .success,
         let windows = windowsRef as? [AXUIElement]
     else { return [] }
-    return windows.compactMap { getAXElementFrame($0) }
+    return windows.compactMap { currentFrame($0, allowEmpty: true) }
 }
 
 /// Check if a point falls within any of the given window bounds
@@ -549,7 +558,7 @@ func getWindowContainingPoint(appElement: AXUIElement, point: CGPoint) -> (eleme
     {
         for window in windows {
             AXUIElementSetMessagingTimeout(window, 5.0)
-            guard let frame = getAXElementFrame(window) else { continue }
+            guard let frame = currentFrame(window, allowEmpty: true) else { continue }
             if frame.contains(point) {
                 fputs("log: getWindowContainingPoint: matched window \(frame) for point \(point)\n", stderr)
                 return (window, frame)
@@ -561,7 +570,7 @@ func getWindowContainingPoint(appElement: AXUIElement, point: CGPoint) -> (eleme
     guard AXUIElementCopyAttributeValue(appElement, "AXMainWindow" as CFString, &winRef) == .success else { return nil }
     let win = winRef as! AXUIElement
     AXUIElementSetMessagingTimeout(win, 5.0)
-    guard let frame = getAXElementFrame(win) else { return nil }
+    guard let frame = currentFrame(win, allowEmpty: true) else { return nil }
     fputs("log: getWindowContainingPoint: no window contains \(point), falling back to main window \(frame)\n", stderr)
     return (win, frame)
 }
@@ -595,6 +604,12 @@ func getWindowBoundsFromAPI(pid: pid_t) -> CGRect? {
     AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
 
     return CGRect(origin: position, size: size)
+}
+
+/// Where `screenshot-helper` sits: next to the real executable. argv[0] is no help: started through PATH it is a
+/// bare name, and behind a Homebrew link it names the link's folder.
+func helperPath(executable: URL?) -> String? {
+    executable?.resolvingSymlinksInPath().deletingLastPathComponent().appendingPathComponent("screenshot-helper").path
 }
 
 /// Capture a screenshot of the window(s) belonging to a given PID and save as PNG.
@@ -661,12 +676,10 @@ func captureWindowScreenshot(
     }
 
     // Find the screenshot-helper binary next to our own executable
-    let myPath = CommandLine.arguments[0]
-    let myDir = (myPath as NSString).deletingLastPathComponent
-    let helperPath = (myDir as NSString).appendingPathComponent("screenshot-helper")
-
-    guard FileManager.default.fileExists(atPath: helperPath) else {
-        fputs("warning: captureWindowScreenshot: screenshot-helper not found at \(helperPath)\n", stderr)
+    guard let helperPath = helperPath(executable: Bundle.main.executableURL),
+        FileManager.default.fileExists(atPath: helperPath)
+    else {
+        fputs("warning: captureWindowScreenshot: screenshot-helper not found next to the server\n", stderr)
         return nil
     }
 
@@ -1738,29 +1751,33 @@ func pruneResponseFiles(in dir: String, olderThan age: TimeInterval, now: Date =
 /// Walk the AX tree to find an element whose frame contains the given point.
 /// Returns the deepest (smallest) match. Always recurses into children since
 /// scroll area content may extend beyond the parent's visible frame.
-func findAXElementAtPoint(root: AXUIElement, point: CGPoint, maxDepth: Int = 25) -> AXUIElement? {
-    guard maxDepth > 0 else { return nil }
+/// How much of an app's tree one walk may visit: every element once, up to `limit` of them. Walks of a tree an
+/// app builds as it likes (a cycle, a huge list) must end, as the main read does with its own caps.
+final class WalkBudget {
+    private var seen = Set<AXUIElement>()
+    private let limit: Int
+    init(limit: Int = 4000) { self.limit = limit }
 
-    var posRef: CFTypeRef?
-    var sizeRef: CFTypeRef?
-    let hasFrame =
-        AXUIElementCopyAttributeValue(root, "AXPosition" as CFString, &posRef) == .success
-        && AXUIElementCopyAttributeValue(root, "AXSize" as CFString, &sizeRef) == .success
-    var containsPoint = false
-    if hasFrame {
-        var pos = CGPoint.zero
-        var sz = CGSize.zero
-        AXValueGetValue(posRef as! AXValue, .cgPoint, &pos)
-        AXValueGetValue(sizeRef as! AXValue, .cgSize, &sz)
-        containsPoint = CGRect(origin: pos, size: sz).contains(point)
+    /// False for an element already visited or once the limit is spent.
+    func visit(_ element: AXUIElement) -> Bool {
+        guard seen.count < limit else { return false }
+        return seen.insert(element).inserted
     }
+}
+
+func findAXElementAtPoint(
+    root: AXUIElement, point: CGPoint, maxDepth: Int = 25, budget: WalkBudget = WalkBudget()
+) -> AXUIElement? {
+    guard maxDepth > 0, budget.visit(root) else { return nil }
+
+    let containsPoint = currentFrame(root, allowEmpty: true)?.contains(point) ?? false
 
     var childrenRef: CFTypeRef?
     if AXUIElementCopyAttributeValue(root, "AXChildren" as CFString, &childrenRef) == .success,
         let children = childrenRef as? [AXUIElement]
     {
         for child in children {
-            if let found = findAXElementAtPoint(root: child, point: point, maxDepth: maxDepth - 1) {
+            if let found = findAXElementAtPoint(root: child, point: point, maxDepth: maxDepth - 1, budget: budget) {
                 return found
             }
         }
@@ -1770,7 +1787,7 @@ func findAXElementAtPoint(root: AXUIElement, point: CGPoint, maxDepth: Int = 25)
 
 /// Get the text (AXValue or AXTitle) of an AX element.
 /// If the element itself has no text, search its children (e.g. AXRow -> AXCell -> AXStaticText).
-func getAXElementText(_ element: AXUIElement, searchChildren: Bool = true) -> String? {
+func getAXElementText(_ element: AXUIElement, searchChildren: Bool = true, maxDepth: Int = 4) -> String? {
     var valueRef: CFTypeRef?
     if AXUIElementCopyAttributeValue(element, "AXValue" as CFString, &valueRef) == .success,
         let str = valueRef as? String, !str.isEmpty
@@ -1783,13 +1800,13 @@ func getAXElementText(_ element: AXUIElement, searchChildren: Bool = true) -> St
         return str
     }
     // For container elements (AXRow, AXCell), check children for text
-    if searchChildren {
+    if searchChildren, maxDepth > 0 {
         var childrenRef: CFTypeRef?
         if AXUIElementCopyAttributeValue(element, "AXChildren" as CFString, &childrenRef) == .success,
             let children = childrenRef as? [AXUIElement]
         {
             for child in children {
-                if let childText = getAXElementText(child, searchChildren: true) {
+                if let childText = getAXElementText(child, searchChildren: true, maxDepth: maxDepth - 1) {
                     return childText
                 }
             }
@@ -1798,28 +1815,16 @@ func getAXElementText(_ element: AXUIElement, searchChildren: Bool = true) -> St
     return nil
 }
 
-/// Get the frame (position + size) of an AX element as a CGRect.
-func getAXElementFrame(_ element: AXUIElement) -> CGRect? {
-    var posRef: CFTypeRef?
-    var sizeRef: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(element, "AXPosition" as CFString, &posRef) == .success,
-        AXUIElementCopyAttributeValue(element, "AXSize" as CFString, &sizeRef) == .success
-    else { return nil }
-    var pos = CGPoint.zero
-    var sz = CGSize.zero
-    AXValueGetValue(posRef as! AXValue, .cgPoint, &pos)
-    AXValueGetValue(sizeRef as! AXValue, .cgSize, &sz)
-    return CGRect(origin: pos, size: sz)
-}
-
 /// Search the AX tree for an element with matching text, returning its center if within viewport.
 /// Uses a 40px inset margin to ensure the element is well within the visible area, not at the edge.
-func findElementByText(root: AXUIElement, text: String, viewport: CGRect, maxDepth: Int = 25) -> CGPoint? {
-    guard maxDepth > 0 else { return nil }
+func findElementByText(
+    root: AXUIElement, text: String, viewport: CGRect, maxDepth: Int = 25, budget: WalkBudget = WalkBudget()
+) -> CGPoint? {
+    guard maxDepth > 0, budget.visit(root) else { return nil }
     let safeViewport = viewport.insetBy(dx: 0, dy: 15)
 
     if let elementText = getAXElementText(root), elementText == text {
-        if let frame = getAXElementFrame(root) {
+        if let frame = currentFrame(root, allowEmpty: true) {
             let center = CGPoint(x: frame.midX, y: frame.midY)
             if safeViewport.contains(center) {
                 return center
@@ -1832,7 +1837,9 @@ func findElementByText(root: AXUIElement, text: String, viewport: CGRect, maxDep
         let children = childrenRef as? [AXUIElement]
     {
         for child in children {
-            if let found = findElementByText(root: child, text: text, viewport: viewport, maxDepth: maxDepth - 1) {
+            if let found = findElementByText(
+                root: child, text: text, viewport: viewport, maxDepth: maxDepth - 1, budget: budget)
+            {
                 return found
             }
         }
@@ -1954,7 +1961,7 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
         var below = scrollingUp
         var remaining = distance - scrolledLines * 40
         if let element = targetElement, targetText == nil || getAXElementText(element) == targetText,
-            let frame = getAXElementFrame(element)
+            let frame = currentFrame(element, allowEmpty: true)
         {
             if frame.midY > windowBounds.maxY {
                 (below, remaining) = (true, frame.midY - windowBounds.maxY)
@@ -1988,7 +1995,7 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
             // Cheap check first: the element we already hold (2 AX calls instead of a full tree walk)
             // Re-check text: lists that reuse rows may show a different item in the same element
             let heldFrame = targetElement.flatMap { el in
-                getAXElementText(el) == targetText ? getAXElementFrame(el) : nil
+                getAXElementText(el) == targetText ? currentFrame(el, allowEmpty: true) : nil
             }
             if let frame = heldFrame,
                 windowBounds.insetBy(dx: 0, dy: 15).contains(CGPoint(x: frame.midX, y: frame.midY))
@@ -2025,7 +2032,7 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
         fputs(
             "warning: scrollIntoViewIfNeeded: could not scroll \"\(targetText)\" into view after \(maxSteps) steps\n",
             stderr)
-        if let el = targetElement, let frame = getAXElementFrame(el) {
+        if let el = targetElement, let frame = currentFrame(el, allowEmpty: true) {
             fputs("log: scrollIntoViewIfNeeded: final element frame=\(frame)\n", stderr)
         }
         return nil
@@ -2099,7 +2106,7 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
                     }
                 }
                 // Fall back to where the element is now, but never to a point still outside the window
-                if let frame = getAXElementFrame(element),
+                if let frame = currentFrame(element, allowEmpty: true),
                     windowBounds.contains(CGPoint(x: frame.midX, y: frame.midY))
                 {
                     return CGPoint(x: frame.midX, y: frame.midY)
@@ -2273,7 +2280,7 @@ func setupAndStartServer() async throws -> Server {
 
             // nil = default policy (see shouldCaptureScreenshot); parsed before any action so a bad value fails the call
             let includeScreenshot = try getOptionalBool(from: params.arguments, key: "includeScreenshot")
-            let waitFor = params.arguments?["waitFor"]?.stringValue
+            let waitFor = try getOptionalString(from: params.arguments, key: "waitFor")
             let waitTimeout = clampedWaitTimeout(try getOptionalDouble(from: params.arguments, key: "waitTimeout"))
 
             // Track whether this tool returns a diff (click/type/press) or full traversal (open/refresh)
@@ -2320,10 +2327,10 @@ func setupAndStartServer() async throws -> Server {
                 let requireUnique = try getOptionalBool(from: params.arguments, key: "requireUniqueMatch") ?? false
                 let isDoubleClick = try getOptionalBool(from: params.arguments, key: "doubleClick") ?? false
                 let isRightClick = try getOptionalBool(from: params.arguments, key: "rightClick") ?? false
-                let elementSearch = params.arguments?["element"]?.stringValue
-                let roleFilter = params.arguments?["role"]?.stringValue
+                let elementSearch = try getOptionalString(from: params.arguments, key: "element")
+                let roleFilter = try getOptionalString(from: params.arguments, key: "role")
 
-                let refArgument = (params.arguments?["ref"]?.stringValue).flatMap {
+                let refArgument = (try getOptionalString(from: params.arguments, key: "ref")).flatMap {
                     $0.isEmpty ? nil : normalizeRef($0)
                 }
                 let forceSynthetic = try getOptionalBool(from: params.arguments, key: "synthetic") ?? false
@@ -2387,7 +2394,7 @@ func setupAndStartServer() async throws -> Server {
 
                 // Optional chained actions: type text and/or press a key after the click. Parsed before anything
                 // is pressed: an argument error after the press would invite a retry that presses twice
-                if let textToType = params.arguments?["text"]?.stringValue, !textToType.isEmpty {
+                if let textToType = try getOptionalString(from: params.arguments, key: "text"), !textToType.isEmpty {
                     let paste = try getOptionalBool(from: params.arguments, key: "paste")
                     let input = await textInputAction(textToType, requested: paste)
                     additionalActions.append(input.action)
@@ -2396,7 +2403,7 @@ func setupAndStartServer() async throws -> Server {
                         pressedWithModifiers = true
                     }
                 }
-                if let keyName = params.arguments?["pressKey"]?.stringValue, !keyName.isEmpty {
+                if let keyName = try getOptionalString(from: params.arguments, key: "pressKey"), !keyName.isEmpty {
                     let keyFlags = try parseFlags(from: params.arguments?["pressKeyModifiers"])
                     pressedWithModifiers = pressedWithModifiers || !keyFlags.isEmpty
                     additionalActions.append(.press(keyName: await resolveKeyName(keyName), flags: keyFlags))
@@ -2453,9 +2460,8 @@ func setupAndStartServer() async throws -> Server {
                 let text = try getRequiredString(from: params.arguments, key: "text")
                 let paste = try getOptionalBool(from: params.arguments, key: "paste")
                 let activate = try getOptionalBool(from: params.arguments, key: "activate") ?? false
-                if typesByPid(
-                    text: text, paste: paste, pressKey: params.arguments?["pressKey"]?.stringValue, activate: activate)
-                {
+                let pressKey = try getOptionalString(from: params.arguments, key: "pressKey")
+                if typesByPid(text: text, paste: paste, pressKey: pressKey, activate: activate) {
                     pidText = text
                     clickMethod = "pid-event"
                     primaryAction = .traverseOnly
@@ -2472,7 +2478,7 @@ func setupAndStartServer() async throws -> Server {
                 hasDiff = true
 
                 // Optional chained press after typing
-                if let keyName = params.arguments?["pressKey"]?.stringValue, !keyName.isEmpty {
+                if let keyName = pressKey, !keyName.isEmpty {
                     let keyFlags = try parseFlags(from: params.arguments?["pressKeyModifiers"])
                     pressedWithModifiers = pressedWithModifiers || !keyFlags.isEmpty
                     additionalActions.append(.press(keyName: await resolveKeyName(keyName), flags: keyFlags))

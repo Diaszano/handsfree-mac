@@ -7,19 +7,6 @@ private func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
     return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
 }
 
-private func frame(of element: AXUIElement) -> CGRect? {
-    guard let position = attribute(element, kAXPositionAttribute), let size = attribute(element, kAXSizeAttribute),
-        CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID()
-    else { return nil }
-    var origin = CGPoint.zero
-    var extent = CGSize.zero
-    // swiftlint:disable force_cast
-    AXValueGetValue(position as! AXValue, .cgPoint, &origin)
-    AXValueGetValue(size as! AXValue, .cgSize, &extent)
-    // swiftlint:enable force_cast
-    return CGRect(origin: origin, size: extent)
-}
-
 /// The smallest element of the app whose frame holds `point`, one of `roles` when any is there. Walks the tree:
 /// the system's hit test stops at the web area in Chromium and returns a static text over a button elsewhere.
 private func element(pid: pid_t, at point: CGPoint, roles: Set<String>, maxNodes: Int = 4000) -> (
@@ -32,7 +19,7 @@ private func element(pid: pid_t, at point: CGPoint, roles: Set<String>, maxNodes
     while !queue.isEmpty, visited < maxNodes {
         let current = queue.removeFirst()
         visited += 1
-        if let frame = frame(of: current), frame.contains(point) {
+        if let frame = currentFrame(current, allowEmpty: true), frame.contains(point) {
             let area = frame.width * frame.height
             if let role = attribute(current, kAXRoleAttribute) as? String, roles.contains(role),
                 area < preferred?.area ?? .infinity

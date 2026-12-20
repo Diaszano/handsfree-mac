@@ -23,6 +23,17 @@ struct ArgumentParsingTests {
         #expect(optionalPoint(from: ["x": 12.7]) == (x: 12, y: 0))
     }
 
+    @Test func test_getOptionalString_absentNullAndString() throws {
+        #expect(try getOptionalString(from: [:], key: "k") == nil)
+        #expect(try getOptionalString(from: ["k": .null], key: "k") == nil)
+        #expect(try getOptionalString(from: ["k": "Return"], key: "k") == "Return")
+    }
+
+    @Test func test_getOptionalString_rejectsOtherTypes() {
+        #expect(throws: MCPError.self) { try getOptionalString(from: ["k": 13], key: "k") }
+        #expect(throws: MCPError.self) { try getOptionalString(from: ["k": true], key: "k") }
+    }
+
     @Test func test_getRequiredInt_rejectsMissing() {
         #expect(throws: MCPError.self) { try getRequiredInt(from: [:], key: "pid") }
     }
