@@ -2124,7 +2124,7 @@ let serverInstructions = """
 
     A container lists at most 200 children and a dump at most 2000 elements: scroll to reach the rest.
 
-    Pass waitFor to any tool to wait for content that loads after the action instead of guessing a delay.
+    Pass waitFor to any tool to wait for content that loads after the action instead of guessing a delay. Calls run one at a time, so a call that waits holds the next one until it ends.
 
     Targets: prefer `ref`, the id at the end of a dump line (#e42 → ref: "e42"), in click, press_ax, set_value and set_selected. It names the element itself, wherever it has moved, and lasts while the element keeps appearing in reads; a stale ref is an error that asks for a new read. Otherwise use `element` to match by text, or pass x, y, w, h from the dump unchanged (the tool clicks the center). Never derive coordinates from the screenshot: its pixels are not screen coordinates.
 
@@ -2193,6 +2193,11 @@ func setupAndStartServer() async throws -> Server {
             let result = await runClipboard(arguments: params.arguments)
             return .init(content: [.text(text: result.text, annotations: nil, _meta: nil)], isError: result.isError)
         }
+
+        // One call at a time from here on: overlapping calls would release each other's input guard and give
+        // the focus back to each other's app. Released last, after the focus and cursor are given back.
+        await InputQueue.shared.acquire()
+        defer { Task { await InputQueue.shared.release() } }
 
         // Declared outside `do` so they're accessible in `catch InputGuardCancelled`
         var savedFrontmostApp: NSRunningApplication?
