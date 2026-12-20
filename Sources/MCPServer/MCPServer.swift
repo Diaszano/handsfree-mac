@@ -521,7 +521,7 @@ func getAllWindowBoundsFromAPI(pid: pid_t) -> [CGRect] {
     guard AXUIElementCopyAttributeValue(appElement, "AXWindows" as CFString, &windowsRef) == .success,
         let windows = windowsRef as? [AXUIElement]
     else { return [] }
-    return windows.compactMap { getAXElementFrame($0) }
+    return windows.compactMap { currentFrame($0, allowEmpty: true) }
 }
 
 /// Check if a point falls within any of the given window bounds
@@ -549,7 +549,7 @@ func getWindowContainingPoint(appElement: AXUIElement, point: CGPoint) -> (eleme
     {
         for window in windows {
             AXUIElementSetMessagingTimeout(window, 5.0)
-            guard let frame = getAXElementFrame(window) else { continue }
+            guard let frame = currentFrame(window, allowEmpty: true) else { continue }
             if frame.contains(point) {
                 fputs("log: getWindowContainingPoint: matched window \(frame) for point \(point)\n", stderr)
                 return (window, frame)
@@ -561,7 +561,7 @@ func getWindowContainingPoint(appElement: AXUIElement, point: CGPoint) -> (eleme
     guard AXUIElementCopyAttributeValue(appElement, "AXMainWindow" as CFString, &winRef) == .success else { return nil }
     let win = winRef as! AXUIElement
     AXUIElementSetMessagingTimeout(win, 5.0)
-    guard let frame = getAXElementFrame(win) else { return nil }
+    guard let frame = currentFrame(win, allowEmpty: true) else { return nil }
     fputs("log: getWindowContainingPoint: no window contains \(point), falling back to main window \(frame)\n", stderr)
     return (win, frame)
 }
@@ -1761,19 +1761,7 @@ func findAXElementAtPoint(
 ) -> AXUIElement? {
     guard maxDepth > 0, budget.visit(root) else { return nil }
 
-    var posRef: CFTypeRef?
-    var sizeRef: CFTypeRef?
-    let hasFrame =
-        AXUIElementCopyAttributeValue(root, "AXPosition" as CFString, &posRef) == .success
-        && AXUIElementCopyAttributeValue(root, "AXSize" as CFString, &sizeRef) == .success
-    var containsPoint = false
-    if hasFrame {
-        var pos = CGPoint.zero
-        var sz = CGSize.zero
-        AXValueGetValue(posRef as! AXValue, .cgPoint, &pos)
-        AXValueGetValue(sizeRef as! AXValue, .cgSize, &sz)
-        containsPoint = CGRect(origin: pos, size: sz).contains(point)
-    }
+    let containsPoint = currentFrame(root, allowEmpty: true)?.contains(point) ?? false
 
     var childrenRef: CFTypeRef?
     if AXUIElementCopyAttributeValue(root, "AXChildren" as CFString, &childrenRef) == .success,
@@ -1818,20 +1806,6 @@ func getAXElementText(_ element: AXUIElement, searchChildren: Bool = true, maxDe
     return nil
 }
 
-/// Get the frame (position + size) of an AX element as a CGRect.
-func getAXElementFrame(_ element: AXUIElement) -> CGRect? {
-    var posRef: CFTypeRef?
-    var sizeRef: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(element, "AXPosition" as CFString, &posRef) == .success,
-        AXUIElementCopyAttributeValue(element, "AXSize" as CFString, &sizeRef) == .success
-    else { return nil }
-    var pos = CGPoint.zero
-    var sz = CGSize.zero
-    AXValueGetValue(posRef as! AXValue, .cgPoint, &pos)
-    AXValueGetValue(sizeRef as! AXValue, .cgSize, &sz)
-    return CGRect(origin: pos, size: sz)
-}
-
 /// Search the AX tree for an element with matching text, returning its center if within viewport.
 /// Uses a 40px inset margin to ensure the element is well within the visible area, not at the edge.
 func findElementByText(
@@ -1841,7 +1815,7 @@ func findElementByText(
     let safeViewport = viewport.insetBy(dx: 0, dy: 15)
 
     if let elementText = getAXElementText(root), elementText == text {
-        if let frame = getAXElementFrame(root) {
+        if let frame = currentFrame(root, allowEmpty: true) {
             let center = CGPoint(x: frame.midX, y: frame.midY)
             if safeViewport.contains(center) {
                 return center
@@ -1978,7 +1952,7 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
         var below = scrollingUp
         var remaining = distance - scrolledLines * 40
         if let element = targetElement, targetText == nil || getAXElementText(element) == targetText,
-            let frame = getAXElementFrame(element)
+            let frame = currentFrame(element, allowEmpty: true)
         {
             if frame.midY > windowBounds.maxY {
                 (below, remaining) = (true, frame.midY - windowBounds.maxY)
@@ -2012,7 +1986,7 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
             // Cheap check first: the element we already hold (2 AX calls instead of a full tree walk)
             // Re-check text: lists that reuse rows may show a different item in the same element
             let heldFrame = targetElement.flatMap { el in
-                getAXElementText(el) == targetText ? getAXElementFrame(el) : nil
+                getAXElementText(el) == targetText ? currentFrame(el, allowEmpty: true) : nil
             }
             if let frame = heldFrame,
                 windowBounds.insetBy(dx: 0, dy: 15).contains(CGPoint(x: frame.midX, y: frame.midY))
@@ -2049,7 +2023,7 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
         fputs(
             "warning: scrollIntoViewIfNeeded: could not scroll \"\(targetText)\" into view after \(maxSteps) steps\n",
             stderr)
-        if let el = targetElement, let frame = getAXElementFrame(el) {
+        if let el = targetElement, let frame = currentFrame(el, allowEmpty: true) {
             fputs("log: scrollIntoViewIfNeeded: final element frame=\(frame)\n", stderr)
         }
         return nil
@@ -2123,7 +2097,7 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
                     }
                 }
                 // Fall back to where the element is now, but never to a point still outside the window
-                if let frame = getAXElementFrame(element),
+                if let frame = currentFrame(element, allowEmpty: true),
                     windowBounds.contains(CGPoint(x: frame.midX, y: frame.midY))
                 {
                     return CGPoint(x: frame.midX, y: frame.midY)

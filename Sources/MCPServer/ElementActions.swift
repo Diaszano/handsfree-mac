@@ -125,8 +125,9 @@ func isSettable(_ element: AXUIElement, _ attribute: String) -> Bool {
     return AXUIElementIsAttributeSettable(element, attribute as CFString, &settable) == .success && settable.boolValue
 }
 
-/// Where the element is now, which may not be where the dump saw it.
-func currentFrame(_ element: AXUIElement) -> CGRect? {
+/// Where the element is now, which may not be where the dump saw it. A frame with no width or height is no
+/// frame, unless `allowEmpty`: a search by point only needs it not to contain the point.
+func currentFrame(_ element: AXUIElement, allowEmpty: Bool = false) -> CGRect? {
     func value<T>(_ attribute: String, _ type: AXValueType, _ initial: T) -> T? {
         var ref: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &ref) == .success, let ref,
@@ -137,7 +138,7 @@ func currentFrame(_ element: AXUIElement) -> CGRect? {
         return AXValueGetValue(ref as! AXValue, type, &result) ? result : nil
     }
     guard let origin = value(kAXPositionAttribute, .cgPoint, CGPoint.zero),
-        let size = value(kAXSizeAttribute, .cgSize, CGSize.zero), size.width > 0, size.height > 0
+        let size = value(kAXSizeAttribute, .cgSize, CGSize.zero), allowEmpty || (size.width > 0 && size.height > 0)
     else { return nil }
     return CGRect(origin: origin, size: size)
 }
