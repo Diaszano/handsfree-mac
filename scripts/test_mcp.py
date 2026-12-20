@@ -121,6 +121,25 @@ class MCPClient:
         print(f"[client] ← tools/list: {len(tools)} tools", flush=True)
         return tools
 
+    def call_tools_concurrently(self, calls: list) -> list:
+        """Sends every tools/call before reading any answer, so the server has them all at once."""
+        assert self.proc.stdin is not None
+        ids = []
+        for name, arguments in calls:
+            print(f"[client] → tools/call (together) {name} {arguments}", flush=True)
+            ids.append(self._next_id())
+            msg = {"jsonrpc": "2.0", "id": ids[-1], "method": "tools/call",
+                   "params": {"name": name, "arguments": arguments}}
+            self.proc.stdin.write((json.dumps(msg) + "\n").encode("utf-8"))
+        self.proc.stdin.flush()
+        answers: dict = {}
+        while len(answers) < len(ids):
+            resp = self._read_response()
+            if resp.get("id") in ids:
+                content = resp.get("result", {}).get("content", [])
+                answers[resp["id"]] = ToolResult(content[0].get("text", "") if content else "")
+        return [answers[i] for i in ids]
+
     def call_tool(self, name: str, arguments: dict) -> "ToolResult":
         print(f"[client] → tools/call {name} {arguments}", flush=True)
         resp = self.send("tools/call", {"name": name, "arguments": arguments})
@@ -924,6 +943,45 @@ def test_paste(client: MCPClient, pid: int) -> bool:
     return all(passed for _, passed in checks)
 
 
+def test_concurrent(client: MCPClient, pid: int) -> bool:
+    """Two calls sent together run one after the other: the second must not take the app the first brought
+    forward for the user's own, and give the focus back to it."""
+    section("Test: simultaneous calls do not interleave")
+    area = _first(_elements(client, pid), "AXTextArea")
+    if not area:
+        info("Skipped: no text area in this app")
+        return True
+    client.call_tool("handsfree_set_value_and_traverse", {"pid": pid, **_box(area), "value": ""})
+    client.call_tool("handsfree_click_and_traverse", {"pid": pid, **_box(area)})
+    front = lambda: subprocess.run("lsappinfo info -only pid $(lsappinfo front)", shell=True,
+                                   capture_output=True, text=True).stdout.strip()
+    before = front()
+    engaged = lambda: sum("InputGuard: engaging" in line for line in client._stderr_lines)
+    engaged_before = engaged()
+    # activate: true takes the path with the input guard and focus changes, where overlapping calls collide
+    results = client.call_tools_concurrently([
+        ("handsfree_type_and_traverse", {"pid": pid, "text": "a" * 10, "activate": True}),
+        ("handsfree_type_and_traverse", {"pid": pid, "text": "b" * 10, "activate": True}),
+    ])
+    script = 'tell application "TextEdit" to get text of front document'
+    text = subprocess.run(["osascript", "-e", script], capture_output=True, text=True).stdout.strip()
+    time.sleep(0.5)  # the focus is given back as the calls end; stderr is drained by a thread
+    after = front()
+    guards = engaged() - engaged_before
+    pieces = ("a" * 10 + "b" * 10, "b" * 10 + "a" * 10)
+    checks = [
+        ("both calls succeeded", all(r.status == "success" for r in results)),
+        # lower(): TextEdit capitalizes the first letter of a document
+        (f"text typed in one piece per call (got {text!r})", text.lower() in pieces),
+        (f"the user's front app is back ({before} -> {after})", after == before),
+        # Overlapping calls share one guard: the first to end releases it while the other still types
+        (f"each call engaged its own input guard (got {guards} for 2 calls)", guards == 2),
+    ]
+    for name, passed in checks:
+        (ok if passed else fail)(name)
+    return all(passed for _, passed in checks)
+
+
 def test_browser(client: MCPClient) -> bool:
     """Scroll direction and click auto-scroll against scripts/fixtures/long.html in Safari. Opens Safari."""
     section("Test: scrolling in a browser (Safari)")
@@ -1211,7 +1269,7 @@ def main():
     parser = argparse.ArgumentParser(description="MCP server test client")
     parser.add_argument("--test", choices=[
         "all", "tools", "open", "click", "refresh", "type", "press", "scroll", "cap", "visible",
-        "modifiers", "ax", "badmod", "paste", "apps", "menu", "clipboard", "window", "drag", "hover", "browser", "electron",
+        "modifiers", "ax", "badmod", "paste", "concurrent", "apps", "menu", "clipboard", "window", "drag", "hover", "browser", "electron",
     ], default="all", help="'browser' opens Safari and is not part of 'all'")
     parser.add_argument("--app", default="TextEdit",
                         help="App to open for tests (default: TextEdit)")
@@ -1283,7 +1341,7 @@ def main():
             ("modifiers", test_modifiers), ("ax", test_ax_tools), ("badmod", test_invalid_modifier),
             ("paste", test_paste), ("apps", test_list_apps), ("menu", test_menu), ("clipboard", test_clipboard),
             ("window", test_window),
-            ("drag", test_drag), ("hover", test_hover),
+            ("drag", test_drag), ("hover", test_hover), ("concurrent", test_concurrent),
         ):
             if args.test in ("all", name):
                 if pid is None:
