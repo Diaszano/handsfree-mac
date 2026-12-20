@@ -152,7 +152,8 @@ If the action completed but saving the tree fails, the response has `isError: tr
 - `onlyVisibleElements` (boolean): keep only elements inside the app's windows, plus menus (smaller dump, same speed).
 - `delayAfterAction` (number): delay in seconds after the action.
 - `waitFor` (string): after the action, wait until an element containing this text appears. On timeout the call is an error and still returns the last dump.
-- `waitTimeout` (number): seconds to wait for `waitFor` (default 5, max 15).
+- `waitForGone` (string): the opposite: wait until no element contains this text (a spinner, "Loading…"). Not together with `waitFor`. Same timeout and error on timeout.
+- `waitTimeout` (number): seconds to wait for `waitFor` or `waitForGone` (default 5, max 15).
 
 Responses are saved under `$TMPDIR/handsfree-mac/` (mode `0700`, files older than one day are pruned at startup). Each line is one element: `[AXButton (button)] "Open" x:680 y:520 w:80 h:30 visible #e42`. State tokens follow `visible`, only when not default: disabled, focused, selected, checked, unchecked, mixed, expanded, value:N. A state change shows in a diff as `~ [AXCheckBox] "Wi-Fi" | state: 'unchecked' -> 'checked'`.
 

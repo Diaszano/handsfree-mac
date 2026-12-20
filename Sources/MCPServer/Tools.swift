@@ -14,7 +14,10 @@ let commonToolProperties: [String: Value] = [
         "boolean", "Only elements inside the app's windows, plus menus: smaller dump, same speed."),
     "delayAfterAction": property("number", "Seconds to wait after the action (default 0.2)."),
     "waitFor": property("string", "After the action, wait until an element containing this text appears."),
-    "waitTimeout": property("number", "Seconds to wait for waitFor (default 5, max 15)."),
+    "waitForGone": property(
+        "string",
+        "After the action, wait until no element contains this text (a spinner, 'Loading…'). Not with waitFor."),
+    "waitTimeout": property("number", "Seconds to wait for waitFor or waitForGone (default 5, max 15)."),
 ]
 
 /// `schema` plus `commonToolProperties`; a property the schema already defines wins.
