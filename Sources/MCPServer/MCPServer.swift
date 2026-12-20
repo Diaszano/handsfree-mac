@@ -597,6 +597,12 @@ func getWindowBoundsFromAPI(pid: pid_t) -> CGRect? {
     return CGRect(origin: position, size: size)
 }
 
+/// Where `screenshot-helper` sits: next to the real executable. argv[0] is no help: started through PATH it is a
+/// bare name, and behind a Homebrew link it names the link's folder.
+func helperPath(executable: URL?) -> String? {
+    executable?.resolvingSymlinksInPath().deletingLastPathComponent().appendingPathComponent("screenshot-helper").path
+}
+
 /// Capture a screenshot of the window(s) belonging to a given PID and save as PNG.
 /// If `clickPoint` is provided (screen coordinates), draws a red crosshair at that location.
 /// Returns the file path on success, nil on failure.
@@ -661,12 +667,10 @@ func captureWindowScreenshot(
     }
 
     // Find the screenshot-helper binary next to our own executable
-    let myPath = CommandLine.arguments[0]
-    let myDir = (myPath as NSString).deletingLastPathComponent
-    let helperPath = (myDir as NSString).appendingPathComponent("screenshot-helper")
-
-    guard FileManager.default.fileExists(atPath: helperPath) else {
-        fputs("warning: captureWindowScreenshot: screenshot-helper not found at \(helperPath)\n", stderr)
+    guard let helperPath = helperPath(executable: Bundle.main.executableURL),
+        FileManager.default.fileExists(atPath: helperPath)
+    else {
+        fputs("warning: captureWindowScreenshot: screenshot-helper not found next to the server\n", stderr)
         return nil
     }
 
