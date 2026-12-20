@@ -18,10 +18,10 @@ func response(_ elements: [ElementData]) -> ResponseData {
 }
 
 struct ResponseFilteringTests {
-    @Test func test_findTextForElement_usesChildTextInsideBounds() {
+    @Test func test_textIndex_usesChildTextInsideBounds() {
         let row = element(#"{"role":"AXRow","x":0,"y":0,"width":100,"height":20}"#)
         let child = element(#"{"role":"AXStaticText","text":"Inbox","x":5,"y":5,"width":40,"height":10}"#)
-        #expect(findTextForElement(row, in: response([row, child])) == "Inbox")
+        #expect(TextIndex(response([row, child])).text(for: row) == "Inbox")
     }
 
     @Test func test_isStructuralNoise_keepsRowsWithText() {
