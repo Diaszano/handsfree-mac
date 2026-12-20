@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.4.0](https://github.com/Diaszano/handsfree-mac/compare/v1.3.1...v1.4.0) (2026-12-20)
+
+### Features
+
+* add handsfree_find to search an app's elements inline ([#38](https://github.com/Diaszano/handsfree-mac/issues/38)) ([e95a2a4](https://github.com/Diaszano/handsfree-mac/commit/e95a2a453e35cbdd9c0b176da3d34536e07cce4d))
+* annotate tools as read-only or destructive ([#36](https://github.com/Diaszano/handsfree-mac/issues/36)) ([66a879b](https://github.com/Diaszano/handsfree-mac/commit/66a879bfe484833fdd02f4f02862210a098b3b98))
+* press a key in a background app on request ([#41](https://github.com/Diaszano/handsfree-mac/issues/41)) ([4e22139](https://github.com/Diaszano/handsfree-mac/commit/4e22139d12d0d077302e4895850c47500744ce60))
+* return the screenshot inline on request ([#39](https://github.com/Diaszano/handsfree-mac/issues/39)) ([ed28391](https://github.com/Diaszano/handsfree-mac/commit/ed2839117c6439fe3f6fdb4bdf052665eda50b4d))
+* scroll an element into view by ref through accessibility ([#37](https://github.com/Diaszano/handsfree-mac/issues/37)) ([78aae1b](https://github.com/Diaszano/handsfree-mac/commit/78aae1b495375e18ad7342d1a55a894e01b0ef35))
+* type into a background app and drop MacosUseSDK ([#30](https://github.com/Diaszano/handsfree-mac/issues/30)) ([71b4695](https://github.com/Diaszano/handsfree-mac/commit/71b4695ec25d185d5674c7a5de74a9c75374e7ed))
+* wait for text to disappear with waitForGone ([#40](https://github.com/Diaszano/handsfree-mac/issues/40)) ([8ee2fc5](https://github.com/Diaszano/handsfree-mac/commit/8ee2fc501dea2ffd9fda9e9ece3b685d69f549c7))
+
+### Bug Fixes
+
+* minor review fixes for the guard banner, response files and logs ([#35](https://github.com/Diaszano/handsfree-mac/issues/35)) ([fc93824](https://github.com/Diaszano/handsfree-mac/commit/fc93824c00eaa74d192da623f6a3db4f1bd86b3d))
+* review fixes for screenshots, auto-scroll and arguments ([#33](https://github.com/Diaszano/handsfree-mac/issues/33)) ([74e170b](https://github.com/Diaszano/handsfree-mac/commit/74e170bd195ff0e15ab568d36c81489546f5770c))
+* run tool calls one at a time ([#31](https://github.com/Diaszano/handsfree-mac/issues/31)) ([c878832](https://github.com/Diaszano/handsfree-mac/commit/c8788322c0f6a62e10f050608dfb4c09369350f5))
+
 ## [1.3.1](https://github.com/Diaszano/handsfree-mac/compare/v1.3.0...v1.3.1) (2026-12-17)
 
 ### Bug Fixes
