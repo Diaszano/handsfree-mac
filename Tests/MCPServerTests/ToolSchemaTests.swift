@@ -18,13 +18,13 @@ struct ToolSchemaTests {
                 "handsfree_press_ax_and_traverse", "handsfree_set_selected_and_traverse",
                 "handsfree_menu_and_traverse", "handsfree_window_and_traverse", "handsfree_drag_and_traverse",
                 "handsfree_hover_and_traverse",
-                "handsfree_refresh_traversal",
+                "handsfree_refresh_traversal", "handsfree_find",
             ])
     }
 
     @Test func test_annotations_onlyReadsAreReadOnly() {
         let readOnly = Set(allTools.filter { $0.annotations.readOnlyHint == true }.map(\.name))
-        #expect(readOnly == [listAppsTool.name, refreshTool.name])
+        #expect(readOnly == [listAppsTool.name, refreshTool.name, findTool.name])
     }
 
     @Test func test_annotations_whatCanLoseDataSaysSo() {

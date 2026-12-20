@@ -320,8 +320,23 @@ let refreshTool = Tool(
     annotations: readsOnly
 )
 
+let findTool = Tool(
+    name: "handsfree_find",
+    description:
+        "Searches the app's elements and answers the matching dump lines inline, with their #ids: for clients that cannot open the dump file. Give text, role or both.",
+    inputSchema: schema(
+        [
+            "pid": pidProperty,
+            "text": property("string", "Part of the element's text, any case."),
+            "role": property("string", "Role to match from its start, e.g. AXButton."),
+            "onlyVisible": property("boolean", "Only elements inside the app's windows (default true)."),
+            "limit": property("integer", "Most lines to return (default 30, max 200)."),
+        ], required: ["pid"]),
+    annotations: readsOnly
+)
+
 let allTools = [
     openAppTool, listAppsTool, clipboardTool, clickTool, typeTool, pressKeyTool, scrollTool, setValueTool, pressAXTool,
     setSelectedTool,
-    menuTool, windowTool, dragTool, hoverTool, refreshTool,
+    menuTool, windowTool, dragTool, hoverTool, refreshTool, findTool,
 ]
