@@ -1,0 +1,97 @@
+import CoreGraphics
+import MCP
+import Testing
+
+@testable import handsfree_mac
+
+struct ToolRequestsTests {
+    private func message(_ body: () throws -> Void) -> String {
+        do {
+            try body()
+            return ""
+        } catch { return "\(error)" }
+    }
+
+    @Test func test_requirePid_namesTheTool() {
+        #expect(message { _ = try requirePid(nil, for: "scroll") }.contains("Missing required 'pid' for scroll tool"))
+        #expect((try? requirePid(7, for: "scroll")) == 7)
+    }
+
+    @Test func test_planRefresh_onlyReads() throws {
+        let plan = try planRefresh(pid: 42)
+        #expect(plan.pid == 42 && !plan.traverseBefore && !plan.hasDiff)
+        if case .traverseOnly = plan.action {} else { Issue.record("expected traverseOnly") }
+    }
+
+    @Test func test_planHover_movesToTheCenterAndMarksIt() throws {
+        let plan = try planHover(["x": 10, "y": 20, "width": 100, "height": 40], pid: 42)
+        #expect(plan.lastClickPoint == CGPoint(x: 60, y: 40))
+        #expect(plan.traverseBefore && plan.hasDiff)
+        if case .input(.move(let point)) = plan.action {
+            #expect(point == CGPoint(x: 60, y: 40))
+        } else {
+            Issue.record("expected a move")
+        }
+    }
+
+    @Test func test_planDrag_clampsTheDurationAndReadsTheTreeAroundTheDrag() throws {
+        let args: [String: Value] = ["fromX": 1, "fromY": 2, "toX": 30, "toY": 40, "duration": 99]
+        let plan = try planDrag(args, pid: 42)
+        #expect(plan.dragRequest?.from == CGPoint(x: 1, y: 2) && plan.dragRequest?.to == CGPoint(x: 30, y: 40))
+        #expect(plan.dragRequest?.duration == 5)
+        #expect(plan.lastClickPoint == CGPoint(x: 30, y: 40))
+        #expect(!plan.traverseBefore && plan.hasDiff)
+    }
+
+    @Test func test_planDrag_missingCoordinateIsAnError() {
+        #expect(message { _ = try planDrag(["fromX": 1, "fromY": 2, "toX": 3], pid: 42) }.contains("toY"))
+    }
+
+    @Test func test_planScroll_deltaOutOfRangeIsRejectedBeforeTouchingTheApp() {
+        let args: [String: Value] = ["x": 1, "y": 1, "deltaY": 5_000_000_000]
+        #expect(message { _ = try planScroll(args, pid: 42) }.contains("Scroll delta out of Int32 range"))
+    }
+
+    @Test func test_planSetValue_pidIsCheckedBeforeTheValue() {
+        #expect(message { _ = try planSetValue([:], pid: nil) }.contains("Missing required 'pid' for set value tool"))
+        #expect(message { _ = try planSetValue(["x": 1, "y": 1], pid: 42) }.contains("'value'"))
+    }
+
+    @Test func test_planSetValue_byRefAndByPoint() throws {
+        let byRef = try planSetValue(["ref": "#e5", "value": "hi"], pid: 42)
+        #expect(byRef.axRequest?.ref == "e5" && byRef.lastClickPoint == nil)
+        let byPoint = try planSetValue(["x": 3, "y": 4, "value": "hi"], pid: 42)
+        #expect(byPoint.axRequest?.point == CGPoint(x: 3, y: 4) && byPoint.lastClickPoint == CGPoint(x: 3, y: 4))
+    }
+
+    @Test func test_planSetSelected_defaultsToSelected() throws {
+        let plan = try planSetSelected(["ref": "e1"], pid: 42)
+        if case .setSelected(let selected)? = plan.axRequest?.operation {
+            #expect(selected)
+        } else {
+            Issue.record("expected setSelected")
+        }
+    }
+
+    @Test func test_planPressAX_needsRefOrPoint() {
+        #expect(message { _ = try planPressAX([:], pid: 42) }.contains("Either 'ref' or both 'x' and 'y'"))
+    }
+
+    @Test func test_planMenu_readsThePath() throws {
+        #expect(try planMenu(["path": ["File", "Open…"]], pid: 42).menuPath == ["File", "Open…"])
+    }
+
+    @MainActor @Test func test_planPressKey_marksModifiers() throws {
+        #expect(try planPressKey(["keyName": "Return"], pid: 42).pressedWithModifiers == false)
+        let plan = try planPressKey(["keyName": "Return", "modifierFlags": ["Command"]], pid: 42)
+        #expect(plan.pressedWithModifiers)
+    }
+
+    @MainActor @Test func test_planPressKey_unknownModifierIsAnError() {
+        #expect(throws: MCPError.self) { try planPressKey(["keyName": "a", "modifierFlags": ["Hyper"]], pid: 42) }
+    }
+
+    @Test func test_planOpen_requiresAnIdentifier() {
+        #expect(message { _ = try planOpen([:]) }.contains("identifier"))
+    }
+}
