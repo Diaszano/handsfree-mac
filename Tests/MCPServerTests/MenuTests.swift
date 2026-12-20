@@ -1,6 +1,5 @@
 import Foundation
 import MCP
-import MacosUseSDK
 import Testing
 
 @testable import handsfree_mac

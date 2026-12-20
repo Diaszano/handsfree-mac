@@ -121,7 +121,8 @@ let clickTool = Tool(
 
 let typeTool = Tool(
     name: "handsfree_type_and_traverse",
-    description: "Types text into the target app, optionally followed by `pressKey`.",
+    description:
+        "Types text into the target app's focused field, optionally followed by `pressKey`. Short one-line text with no `pressKey` is typed without bringing the app to the front (`method: pid-event`).",
     inputSchema: withCommonProperties(
         schema(
             [
@@ -130,6 +131,10 @@ let typeTool = Tool(
                 "paste": property(
                     "boolean",
                     "Optional. true pastes the text through the clipboard, false always types. Default: paste above 200 characters."
+                ),
+                "activate": property(
+                    "boolean",
+                    "Optional. true brings the app to the front before typing. Use when `method: pid-event` changed nothing."
                 ),
                 "pressKey": property("string", "Optional. Key to press after typing, e.g. Return, Tab, Escape."),
                 "pressKeyModifiers": modifiersProperty("while pressing `pressKey`"),

@@ -2,7 +2,6 @@ import AppKit
 import ApplicationServices
 import Foundation
 import MCP
-import MacosUseSDK
 
 /// One item of a menu bar or menu, as the listing shows it.
 struct MenuEntry: Equatable, Sendable {

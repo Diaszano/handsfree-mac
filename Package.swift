@@ -10,14 +10,12 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", from: "0.12.1"),
-        .package(url: "https://github.com/mediar-ai/MacosUseSDK.git", revision: "a2d7866355bca07faf476c5d180c8664b1992f8c")
     ],
     targets: [
         .executableTarget(
             name: "handsfree-mac",
             dependencies: [
-                .product(name: "MCP", package: "swift-sdk"),
-                .product(name: "MacosUseSDK", package: "MacosUseSDK")
+                .product(name: "MCP", package: "swift-sdk")
             ],
             path: "Sources/MCPServer"
         ),
@@ -28,8 +26,7 @@ let package = Package(
         .testTarget(
             name: "MCPServerTests",
             dependencies: [
-                "handsfree-mac",
-                .product(name: "MacosUseSDK", package: "MacosUseSDK")
+                "handsfree-mac"
             ],
             path: "Tests/MCPServerTests"
         ),

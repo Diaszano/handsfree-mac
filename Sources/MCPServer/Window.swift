@@ -1,7 +1,6 @@
 import AppKit
 import ApplicationServices
 import MCP
-import MacosUseSDK
 
 enum WindowAction: String, CaseIterable, Sendable {
     case raise, move, resize, minimize, restore, close

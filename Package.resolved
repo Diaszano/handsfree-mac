@@ -10,14 +10,6 @@
       }
     },
     {
-      "identity" : "macosusesdk",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/mediar-ai/MacosUseSDK.git",
-      "state" : {
-        "revision" : "a2d7866355bca07faf476c5d180c8664b1992f8c"
-      }
-    },
-    {
       "identity" : "swift-atomics",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-atomics.git",

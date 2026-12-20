@@ -1,6 +1,6 @@
 # handsfree-mac
 
-Model Context Protocol (MCP) server in Swift that lets AI assistants control any macOS application through the native Accessibility APIs (`AXUIElement`, `CGEvent`), built on top of [`MacosUseSDK`](https://github.com/mediar-ai/MacosUseSDK).
+Model Context Protocol (MCP) server in Swift that lets AI assistants control any macOS application through the native Accessibility APIs (`AXUIElement`, `CGEvent`).
 
 Use it with Claude Desktop, Claude Code, Cursor or any other MCP client. The server talks MCP over standard input/output (`stdio`).
 
@@ -125,7 +125,7 @@ Every tool returns a compact summary with the path to a text dump of the accessi
 | `handsfree_open_application_and_traverse` | Opens or activates an app (`identifier`: name as displayed, bundle ID or path) and traverses its accessibility tree. |
 | `handsfree_list_apps` | Lists running apps with their PIDs and windows (title and frame), without activating anything. Takes no parameters. |
 | `handsfree_click_and_traverse` | Clicks the element named by `ref` (id from the dump), found by `element` text (optional `role`), or at `x`/`y` (+ optional `width`/`height` to click the center). By `ref` or `element` it presses through accessibility when it can; `synthetic: true` forces the mouse. Can also `doubleClick`, `rightClick`, type `text` and press `pressKey` (+ `pressKeyModifiers`) in the same call. |
-| `handsfree_type_and_traverse` | Types `text` into the focused field, optionally followed by `pressKey`. Text longer than 200 characters is pasted through the clipboard, which is restored about a second later; `paste: true`/`false` forces either way. |
+| `handsfree_type_and_traverse` | Types `text` into the focused field, optionally followed by `pressKey`. Text longer than 200 characters is pasted through the clipboard, which is restored about a second later; `paste: true`/`false` forces either way. Typed text on one line, with no `pressKey`, goes to the app's process without bringing the app to the front (`method: pid-event`); `activate: true` types the old way, with the app in front. |
 | `handsfree_press_key_and_traverse` | Presses `keyName` with optional `modifierFlags` (`Shift`, `Control`, `Option`, `Command`, `Function`, ...). |
 | `handsfree_scroll_and_traverse` | Scrolls at `x`/`y` by `deltaY` (and optional `deltaX`) lines. The diff lists what came on screen, with its new coordinates. |
 | `handsfree_set_value_and_traverse` | Writes `value` straight into the AX element named by `ref` or under `x`/`y` (`kAXValueAttribute`), bypassing the input event tap. For fields where typing fails. |
@@ -192,7 +192,7 @@ Releases are automated with [semantic-release](https://semantic-release.gitbook.
 
 ## Credits
 
-Originally forked from [mediar-ai/mcp-server-macos-use](https://github.com/mediar-ai/mcp-server-macos-use). Automation primitives come from [`MacosUseSDK`](https://github.com/mediar-ai/MacosUseSDK).
+Originally forked from [mediar-ai/mcp-server-macos-use](https://github.com/mediar-ai/mcp-server-macos-use). The input, app opening and point-based accessibility code is adapted from [`MacosUseSDK`](https://github.com/mediar-ai/MacosUseSDK) (MIT, see `LICENSES/MacosUseSDK.txt`).
 
 ## License
 
