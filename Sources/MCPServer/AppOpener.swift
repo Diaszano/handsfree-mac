@@ -15,8 +15,28 @@ enum AppOpenerError: Error, LocalizedError {
     }
 }
 
-/// Opens (or brings to the front) the app named by a `.app` path, a bundle ID or a name found in the system's
-/// application folders, and gives its pid. An app already running keeps its pid.
+/// Where the app named by a `.app` path, a bundle ID or a name found in the system's application folders is, and
+/// its bundle ID when it has one. Opens nothing.
+@MainActor
+func appLocation(for identifier: String) -> (url: URL, bundleID: String?)? {
+    let workspace = NSWorkspace.shared
+    if identifier.hasSuffix(".app"), identifier.contains("/") {
+        let url = URL(fileURLWithPath: identifier)
+        var isDirectory: ObjCBool = false
+        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue {
+            return (url, Bundle(url: url)?.bundleIdentifier)
+        }
+    }
+    if let url = workspace.urlForApplication(withBundleIdentifier: identifier) { return (url, identifier) }
+    let folders = ["/Applications", "/System/Applications", "/System/Applications/Utilities"]
+    let url = folders.lazy.compactMap {
+        workspace.urlForApplication(toOpen: URL(fileURLWithPath: "\($0)/\(identifier).app"))
+    }.first
+    return url.map { ($0, Bundle(url: $0)?.bundleIdentifier) }
+}
+
+/// Opens (or brings to the front) the app `appLocation(for:)` finds and gives its pid. An app already running
+/// keeps its pid.
 @MainActor
 func openApplication(identifier: String) async throws -> AppOpenerResult {
     let start = Date()
@@ -24,25 +44,9 @@ func openApplication(identifier: String) async throws -> AppOpenerResult {
         throw AppOpenerError.appNotFound(identifier: "(empty)")
     }
     let workspace = NSWorkspace.shared
-    var found: (url: URL, bundleID: String?)?
-    if identifier.hasSuffix(".app"), identifier.contains("/") {
-        let url = URL(fileURLWithPath: identifier)
-        var isDirectory: ObjCBool = false
-        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue {
-            found = (url, Bundle(url: url)?.bundleIdentifier)
-        }
+    guard let (url, bundleID) = appLocation(for: identifier) else {
+        throw AppOpenerError.appNotFound(identifier: identifier)
     }
-    if found == nil, let url = workspace.urlForApplication(withBundleIdentifier: identifier) {
-        found = (url, identifier)
-    }
-    if found == nil {
-        let folders = ["/Applications", "/System/Applications", "/System/Applications/Utilities"]
-        let url = folders.lazy.compactMap {
-            workspace.urlForApplication(toOpen: URL(fileURLWithPath: "\($0)/\(identifier).app"))
-        }.first
-        found = url.map { ($0, Bundle(url: $0)?.bundleIdentifier) }
-    }
-    guard let (url, bundleID) = found else { throw AppOpenerError.appNotFound(identifier: identifier) }
 
     let bundle = Bundle(url: url)
     let name = bundle?.localizedInfoDictionary?["CFBundleName"] as? String ?? bundle?.bundleIdentifier ?? identifier
