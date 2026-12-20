@@ -46,7 +46,6 @@ final class InputGuard: @unchecked Sendable {
     /// Throws if the user cancelled via Esc. Call this between automation steps.
     func throwIfCancelled() throws {
         let cancelled = wasCancelled
-        fputs("log: InputGuard: throwIfCancelled — wasCancelled=\(cancelled)\n", stderr)
         if cancelled {
             throw InputGuardCancelled()
         }
@@ -121,7 +120,6 @@ final class InputGuard: @unchecked Sendable {
         if let tap {
             CGEvent.tapEnable(tap: tap, enable: false)
             CFMachPortInvalidate(tap)
-            fputs("log: InputGuard: CGEventTap destroyed\n", stderr)
         }
         if let loop { CFRunLoopStop(loop) }
         timer?.cancel()
@@ -198,7 +196,6 @@ final class InputGuard: @unchecked Sendable {
                 return
             }
             CGEvent.tapEnable(tap: tap, enable: true)
-            fputs("log: InputGuard: CGEventTap created on its own thread\n", stderr)
             ready.signal()
             CFRunLoopRun()
         }
@@ -241,7 +238,6 @@ final class InputGuard: @unchecked Sendable {
         for old in overlayWindows { old.orderOut(nil) }
         for window in windows { window.orderFrontRegardless() }
         overlayWindows = windows
-        fputs("log: InputGuard: overlay shown on \(windows.count) screen(s)\n", stderr)
     }
 
     /// One full-screen transparent window with the pill centered on it.
@@ -316,7 +312,6 @@ final class InputGuard: @unchecked Sendable {
         DispatchQueue.main.async { [weak self] in
             for window in self?.overlayWindows ?? [] { window.orderOut(nil) }
             self?.overlayWindows = []
-            fputs("log: InputGuard: overlay hidden\n", stderr)
         }
     }
 

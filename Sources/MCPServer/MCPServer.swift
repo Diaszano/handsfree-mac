@@ -34,13 +34,11 @@ func getOptionalDouble(from args: [String: Value]?, key: String) throws -> Doubl
     if value.isNull { return nil }  // Explicit null is also valid
     switch value {
     case .int(let intValue):
-        fputs("log: getOptionalDouble: converting int \(intValue) to double for key '\(key)'\n", stderr)
         return Double(intValue)
     case .double(let doubleValue):
         return doubleValue
     case .string(let stringValue):
         if let doubleValue = Double(stringValue) {
-            fputs("log: getOptionalDouble: converting string \"\(stringValue)\" to double for key '\(key)'\n", stderr)
             return doubleValue
         }
         throw MCPError.invalidParams(
@@ -57,7 +55,6 @@ func getOptionalInt(from args: [String: Value]?, key: String) throws -> Int? {
 
     if let doubleValue = value.doubleValue {
         if let intValue = Int(exactly: doubleValue) {
-            fputs("log: getOptionalInt: converting exact double \(doubleValue) to int for key '\(key)'\n", stderr)
             return intValue
         } else {
             fputs(
@@ -69,7 +66,6 @@ func getOptionalInt(from args: [String: Value]?, key: String) throws -> Int? {
     }
     // Allow conversion from String (MCP clients may send numbers as strings)
     if let stringValue = value.stringValue, let intValue = Int(stringValue) {
-        fputs("log: getOptionalInt: converting string \"\(stringValue)\" to int for key '\(key)'\n", stderr)
         return intValue
     }
     guard let intValue = value.intValue else {
@@ -2178,9 +2174,6 @@ func shouldCaptureScreenshot(toolName: String, requested: Bool?, isError: Bool) 
 
 // Async helper function to set up and start the server
 func setupAndStartServer() async throws -> Server {
-    fputs("log: setupAndStartServer: entering function.\n", stderr)
-
-    fputs("log: setupAndStartServer: defined \(allTools.count) tools: \(allTools.map { $0.name })\n", stderr)
 
     let server = Server(
         name: "SwiftMacOSServerDirect",
@@ -2190,18 +2183,12 @@ func setupAndStartServer() async throws -> Server {
             tools: .init(listChanged: true)
         )
     )
-    fputs("log: setupAndStartServer: server instance created (\(server.name)) version \(server.version).\n", stderr)
 
     // --- ListTools Handler ---
     await server.withMethodHandler(ListTools.self) { _ in
-        fputs("log: handler(ListTools): received request.\n", stderr)
         let result = ListTools.Result(tools: allTools)
-        fputs(
-            "log: handler(ListTools): responding with \(result.tools.count) tools: \(result.tools.map { $0.name })\n",
-            stderr)
         return result
     }
-    fputs("log: setupAndStartServer: registered ListTools handler.\n", stderr)
 
     // --- CallTool Handler ---
     await server.withMethodHandler(CallTool.self) { params in
@@ -2294,8 +2281,6 @@ func setupAndStartServer() async throws -> Server {
                 try getOptionalBool(from: params.arguments, key: "onlyVisibleElements") ?? options.onlyVisibleElements
             options.delayAfterAction =
                 try getOptionalDouble(from: params.arguments, key: "delayAfterAction") ?? options.delayAfterAction
-
-            fputs("log: handler(CallTool): constructed ActionOptions: \(options)\n", stderr)
 
             // nil = default policy (see shouldCaptureScreenshot); parsed before any action so a bad value fails the call
             let includeScreenshot = try getOptionalBool(from: params.arguments, key: "includeScreenshot")
@@ -2531,9 +2516,6 @@ func setupAndStartServer() async throws -> Server {
                 let nsPos = NSEvent.mouseLocation
                 if let primaryScreen = NSScreen.screens.first {
                     savedCursorPos = CGPoint(x: nsPos.x, y: primaryScreen.frame.height - nsPos.y)
-                    fputs(
-                        "log: handler(CallTool): saved cursor \(savedCursorPos!)\n",
-                        stderr)
                 }
 
                 // Engage input guard — block user input and show overlay
@@ -2663,13 +2645,9 @@ func setupAndStartServer() async throws -> Server {
                 // Normal single-action path
                 actionResult = await runStep(
                     primaryAction, options: options, before: options.traverseBefore, after: options.traverseAfter)
-                fputs("log: handler(CallTool): performAction task completed.\n", stderr)
                 if isDisruptive { try InputGuard.shared.throwIfCancelled() }
             } else {
                 // Composed multi-action path: click → type? → press? → final traversal
-                fputs(
-                    "log: handler(CallTool): composed mode — \(additionalActions.count) additional action(s) after primary.\n",
-                    stderr)
 
                 // Step 1: Primary action with before traversal only (no after)
                 var primaryResult = await runStep(
@@ -2677,7 +2655,6 @@ func setupAndStartServer() async throws -> Server {
                 if let error = primaryResult.primaryActionError {
                     primaryResult.primaryActionError = "primary action: \(error)"
                 }
-                fputs("log: handler(CallTool): composed — primary action done.\n", stderr)
                 if isDisruptive { try InputGuard.shared.throwIfCancelled() }
 
                 // Step 2: Additional actions (type, press) — no traversal, just input
@@ -2695,14 +2672,12 @@ func setupAndStartServer() async throws -> Server {
                         additionalResults[additionalResults.count - 1].primaryActionError =
                             "chained step \(additionalResults.count): \(error)"
                     }
-                    fputs("log: handler(CallTool): composed — additional action done.\n", stderr)
                 }
                 if isDisruptive { try InputGuard.shared.throwIfCancelled() }
 
                 // Step 3: Final traversal to capture the after state
                 let finalOpts = composedFinalOptions(from: options)
                 let finalResult = await runStep(.traverseOnly, options: finalOpts, before: false, after: true)
-                fputs("log: handler(CallTool): composed — final traversal done.\n", stderr)
 
                 // Composed mode keeps the primary before-traversal, so the diff is computed as in single actions
                 actionResult = mergeComposedResults(
@@ -2745,7 +2720,6 @@ func setupAndStartServer() async throws -> Server {
                 let wasCancelled = InputGuard.shared.wasCancelled
                 InputGuard.shared.disengage()
                 guardEngaged = false
-                fputs("log: handler(CallTool): InputGuard wasCancelled=\(wasCancelled)\n", stderr)
                 if wasCancelled {
                     throw InputGuardCancelled()
                 }
@@ -2874,7 +2848,6 @@ func setupAndStartServer() async throws -> Server {
                 toolName: params.name, params: params, toolResponse: toolResponse, filepath: writtenPath,
                 fileSize: resultTextString.utf8.count, screenshotPath: screenshotPath, writeError: writeError,
                 fileText: resultTextString, waitNote: waitNote, screenshotNote: screenshotNote)
-            fputs("log: handler(CallTool): returning compact summary (\(summary.count) chars)\n", stderr)
 
             return .init(content: [.text(text: summary, annotations: nil, _meta: nil)], isError: isError)
 
@@ -2906,17 +2879,12 @@ func setupAndStartServer() async throws -> Server {
                 ], isError: true)
         }
     }
-    fputs("log: setupAndStartServer: registered CallTool handler.\n", stderr)
 
     // --- Transport and Start ---
     let transport = StdioTransport()
-    fputs("log: setupAndStartServer: created StdioTransport.\n", stderr)
 
-    fputs("log: setupAndStartServer: calling server.start()...\n", stderr)
     try await server.start(transport: transport)
-    fputs("log: setupAndStartServer: server.start() completed (background task launched).\n", stderr)
 
-    fputs("log: setupAndStartServer: returning server instance.\n", stderr)
     return server
 }
 
@@ -2925,23 +2893,18 @@ func setupAndStartServer() async throws -> Server {
 struct MCPServer {
     // Main entry point - Async
     static func main() async {
-        fputs("log: main: starting server (async).\n", stderr)
 
         // Configure logging if needed (optional)
         // LoggingSystem.bootstrap { label in MultiplexLogHandler([...]) }
 
         let server: Server
         do {
-            fputs("log: main: calling setupAndStartServer()...\n", stderr)
             if (try? prepareOutputDirectory(responseOutputDir)) != nil {
                 pruneResponseFiles(in: responseOutputDir, olderThan: 86_400)
             }
             server = try await setupAndStartServer()
-            fputs("log: main: setupAndStartServer() successful, server instance obtained.\n", stderr)
 
-            fputs("log: main: server started, calling server.waitUntilCompleted()...\n", stderr)
             await server.waitUntilCompleted()  // Waits until the server loop finishes/errors
-            fputs("log: main: server.waitUntilCompleted() returned. Server has stopped.\n", stderr)
 
         } catch {
             fputs("error: main: server setup or run failed: \(error)\n", stderr)
@@ -2952,7 +2915,6 @@ struct MCPServer {
             exit(1)  // Exit with error code
         }
 
-        fputs("log: main: Server processing finished gracefully. Exiting.\n", stderr)
         exit(0)  // Exit cleanly
     }
 }
