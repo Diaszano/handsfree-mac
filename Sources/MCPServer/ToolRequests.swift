@@ -19,6 +19,15 @@ struct CallPlan {
     var windowRequest: WindowRequest?
     var menuPath: [String]?
     var dragRequest: (from: CGPoint, to: CGPoint, duration: Double)?
+    /// Text posted straight to the app's process, which stays in the background.
+    var pidText: String?
+    /// Text the call enters through the front app, typed or pasted. Not yet on the clipboard: `textInputAction`
+    /// decides and writes it, once every argument has been checked.
+    var textEntry: (text: String, paste: Bool?)?
+    /// What the summary's `method:` line says, for the calls that have more than one way to act.
+    var method: String?
+    /// Steps that follow the primary action, before the final read.
+    var additionalActions: [InputAction] = []
 }
 
 /// The target app's pid, for a tool that cannot work without it.
@@ -143,4 +152,34 @@ func planSetSelected(_ args: [String: Value]?, pid: pid_t?) throws -> CallPlan {
     let pid = try requirePid(pid, for: "set selected")
     return try planAX(
         args, pid: pid, operation: .setSelected(try getOptionalBool(from: args, key: "selected") ?? true))
+}
+
+/// The key pressed after a click or typing: `pressKey` with its `pressKeyModifiers`; nil when none was given.
+@MainActor
+func chainedPress(_ args: [String: Value]?) throws -> (action: InputAction, withModifiers: Bool)? {
+    guard let keyName = try getOptionalString(from: args, key: "pressKey"), !keyName.isEmpty else { return nil }
+    let flags = try parseFlags(from: args?["pressKeyModifiers"])
+    return (.press(keyName: resolveKeyName(keyName), flags: flags), !flags.isEmpty)
+}
+
+@MainActor
+func planType(_ args: [String: Value]?, pid: pid_t?) throws -> CallPlan {
+    let pid = try requirePid(pid, for: "type")
+    let text = try getRequiredString(from: args, key: "text")
+    let paste = try getOptionalBool(from: args, key: "paste")
+    let activate = try getOptionalBool(from: args, key: "activate") ?? false
+    let pressKey = try getOptionalString(from: args, key: "pressKey")
+    let chained = try chainedPress(args)
+    var plan = actingPlan(.traverseOnly, pid: pid)
+    if typesByPid(text: text, paste: paste, pressKey: pressKey, activate: activate) {
+        plan.pidText = text
+        plan.method = "pid-event"
+    } else {
+        plan.textEntry = (text, paste)
+    }
+    if let chained {
+        plan.additionalActions = [chained.action]
+        plan.pressedWithModifiers = chained.withModifiers
+    }
+    return plan
 }

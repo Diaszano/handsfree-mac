@@ -95,3 +95,40 @@ struct ToolRequestsTests {
         #expect(message { _ = try planOpen([:]) }.contains("identifier"))
     }
 }
+
+@MainActor
+struct TypePlanTests {
+    @Test func test_planType_plainTextGoesByPid() throws {
+        let plan = try planType(["text": "hello"], pid: 42)
+        #expect(plan.pidText == "hello" && plan.method == "pid-event" && plan.textEntry == nil)
+        #expect(plan.additionalActions.isEmpty && !plan.pressedWithModifiers)
+    }
+
+    @Test func test_planType_otherCasesEnterThroughTheFrontApp() throws {
+        let cases: [[String: Value]] = [
+            ["text": "hello", "activate": true], ["text": "hello", "paste": true], ["text": "a\nb"],
+            ["text": "hello", "pressKey": "Return"],
+        ]
+        for args in cases {
+            let plan = try planType(args, pid: 42)
+            #expect(plan.pidText == nil && plan.method == nil && plan.textEntry?.text == args["text"]?.stringValue)
+        }
+    }
+
+    @Test func test_planType_chainedKeyCarriesItsModifiers() throws {
+        let plan = try planType(["text": "x", "pressKey": "a", "pressKeyModifiers": ["Command"]], pid: 42)
+        #expect(plan.additionalActions.count == 1 && plan.pressedWithModifiers)
+    }
+
+    @Test func test_planType_badModifierFailsBeforeAnyText() {
+        #expect(throws: MCPError.self) {
+            try planType(["text": "x", "pressKey": "a", "pressKeyModifiers": ["Hyper"]], pid: 42)
+        }
+    }
+
+    @Test func test_planType_wrongTypesAndMissingArguments() {
+        #expect(throws: MCPError.self) { try planType(["text": "x", "pressKey": 13], pid: 42) }
+        #expect(throws: MCPError.self) { try planType([:], pid: 42) }
+        #expect(throws: MCPError.self) { try planType(["text": "x"], pid: nil) }
+    }
+}

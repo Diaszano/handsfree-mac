@@ -2323,6 +2323,20 @@ func setupAndStartServer() async throws -> Server {
                 windowRequest = plan.windowRequest
                 menuPath = plan.menuPath
                 dragRequest = plan.dragRequest
+                pidText = plan.pidText
+                clickMethod = plan.method
+                additionalActions = plan.additionalActions
+            }
+
+            /// Puts the text where the app will read it: typed as is, or on the clipboard for a paste (the user's
+            /// clipboard comes back after the call). Returns the action that enters it.
+            func enterText(_ entry: (text: String, paste: Bool?)) async -> InputAction {
+                let input = await textInputAction(entry.text, requested: entry.paste)
+                if let restore = input.restore {
+                    pasteRestore = restore
+                    pressedWithModifiers = true
+                }
+                return input.action
             }
 
             switch params.name {
@@ -2464,35 +2478,9 @@ func setupAndStartServer() async throws -> Server {
                 hasDiff = true
 
             case typeTool.name:
-                guard let reqPid = pidForOptions else {
-                    throw MCPError.invalidParams("Missing required 'pid' for type tool")
-                }
-                let text = try getRequiredString(from: params.arguments, key: "text")
-                let paste = try getOptionalBool(from: params.arguments, key: "paste")
-                let activate = try getOptionalBool(from: params.arguments, key: "activate") ?? false
-                let pressKey = try getOptionalString(from: params.arguments, key: "pressKey")
-                if typesByPid(text: text, paste: paste, pressKey: pressKey, activate: activate) {
-                    pidText = text
-                    clickMethod = "pid-event"
-                    primaryAction = .traverseOnly
-                } else {
-                    let input = await textInputAction(text, requested: paste)
-                    primaryAction = .input(action: input.action)
-                    if let restore = input.restore {
-                        pasteRestore = restore
-                        pressedWithModifiers = true
-                    }
-                }
-                options.pidForTraversal = reqPid
-                options.traverseBefore = true
-                hasDiff = true
-
-                // Optional chained press after typing
-                if let keyName = pressKey, !keyName.isEmpty {
-                    let keyFlags = try parseFlags(from: params.arguments?["pressKeyModifiers"])
-                    pressedWithModifiers = pressedWithModifiers || !keyFlags.isEmpty
-                    additionalActions.append(.press(keyName: await resolveKeyName(keyName), flags: keyFlags))
-                }
+                let plan = try await planType(params.arguments, pid: pidForOptions)
+                adopt(plan)
+                if let entry = plan.textEntry { primaryAction = .input(action: await enterText(entry)) }
 
             case pressKeyTool.name:
                 adopt(try await planPressKey(params.arguments, pid: pidForOptions))
