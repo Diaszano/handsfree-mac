@@ -22,6 +22,24 @@ struct ToolSchemaTests {
             ])
     }
 
+    @Test func test_annotations_onlyReadsAreReadOnly() {
+        let readOnly = Set(allTools.filter { $0.annotations.readOnlyHint == true }.map(\.name))
+        #expect(readOnly == [listAppsTool.name, refreshTool.name])
+    }
+
+    @Test func test_annotations_whatCanLoseDataSaysSo() {
+        for tool in [windowTool, menuTool, clipboardTool] {
+            #expect(tool.annotations.destructiveHint == true, "\(tool.name)")
+        }
+        for tool in [clickTool, typeTool, scrollTool, hoverTool, openAppTool] {
+            #expect(tool.annotations.destructiveHint == false, "\(tool.name)")
+        }
+    }
+
+    @Test func test_annotations_everyToolSaysItIsNotOpenWorld() {
+        for tool in allTools { #expect(tool.annotations.openWorldHint == false, "\(tool.name)") }
+    }
+
     @Test func test_tools_noRepeatedBoilerplate() {
         for tool in allTools {
             let description = tool.description ?? ""
