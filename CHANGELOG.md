@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.4.1](https://github.com/Diaszano/handsfree-mac/compare/v1.4.0...v1.4.1) (2026-12-21)
+
+### Bug Fixes
+
+* **deps:** bump github.com/modelcontextprotocol/swift-sdk from 0.12.1 to 1.0.0 in the swift group ([#43](https://github.com/Diaszano/handsfree-mac/issues/43)) ([0b07ce3](https://github.com/Diaszano/handsfree-mac/commit/0b07ce3f4a93652b7b1a61e3335b5ed2720187e6))
+
 ## [1.4.0](https://github.com/Diaszano/handsfree-mac/compare/v1.3.1...v1.4.0) (2026-12-20)
 
 ### Features
