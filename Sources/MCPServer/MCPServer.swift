@@ -2195,7 +2195,7 @@ func inlineImageContent(savedPath: String) -> Tool.Content? {
     let small = (savedPath as NSString).deletingPathExtension + ".small.png"
     let path = FileManager.default.fileExists(atPath: small) ? small : savedPath
     guard let data = FileManager.default.contents(atPath: path) else { return nil }
-    return .image(data: data.base64EncodedString(), mimeType: "image/png", annotations: nil, _meta: nil)
+    return .image(data, mimeType: "image/png")
 }
 
 // Async helper function to set up and start the server
@@ -2211,26 +2211,26 @@ func setupAndStartServer() async throws -> Server {
     )
 
     // --- ListTools Handler ---
-    await server.withMethodHandler(ListTools.self) { _ in
+    await server.setHandler(for: ListTools.self) { _, _ in
         let result = ListTools.Result(tools: allTools)
         return result
     }
 
     // --- CallTool Handler ---
-    await server.withMethodHandler(CallTool.self) { params in
+    await server.setHandler(for: CallTool.self) { params, _ in
         fputs("log: handler(CallTool): received request for tool: \(params.name).\n", stderr)
         fputs("log: handler(CallTool): argument keys: \(params.arguments?.keys.sorted() ?? [])\n", stderr)
 
         // Read-only and touches no app: no input guard, no focus change, no dump file
         if params.name == listAppsTool.name {
             let list = await MainActor.run { formatAppList(collectApps()) }
-            return .init(content: [.text(text: list, annotations: nil, _meta: nil)], isError: false)
+            return .init(content: [.text(list)], isError: false)
         }
 
         // Touches no app either, and its text must reach nothing but the caller: no log, no dump file
         if params.name == clipboardTool.name {
             let result = await runClipboard(arguments: params.arguments)
-            return .init(content: [.text(text: result.text, annotations: nil, _meta: nil)], isError: result.isError)
+            return .init(content: [.text(result.text)], isError: result.isError)
         }
 
         // One call at a time from here on: overlapping calls would release each other's input guard and give
@@ -2243,11 +2243,11 @@ func setupAndStartServer() async throws -> Server {
             do {
                 let pid = try getOptionalInt(from: params.arguments, key: "pid").flatMap { pid_t(exactly: $0) }
                 let text = try await runFind(arguments: params.arguments, pid: pid)
-                return .init(content: [.text(text: text, annotations: nil, _meta: nil)], isError: false)
+                return .init(content: [.text(text)], isError: false)
             } catch let error as MCPError {
                 throw error
             } catch {
-                return .init(content: [.text(text: "\(error)", annotations: nil, _meta: nil)], isError: true)
+                return .init(content: [.text("\(error)")], isError: true)
             }
         }
 
@@ -2916,7 +2916,7 @@ func setupAndStartServer() async throws -> Server {
                 fileSize: resultTextString.utf8.count, screenshotPath: screenshotPath, writeError: writeError,
                 fileText: resultTextString, waitNote: waitNote, screenshotNote: screenshotNote)
 
-            var content: [Tool.Content] = [.text(text: summary, annotations: nil, _meta: nil)]
+            var content: [Tool.Content] = [.text(summary)]
             if inlineScreenshot, let screenshotPath, let image = inlineImageContent(savedPath: screenshotPath) {
                 content.append(image)
             }
@@ -2926,7 +2926,7 @@ func setupAndStartServer() async throws -> Server {
             // Cleanup is shared by all exit paths through defer.
             return .init(
                 content: [
-                    .text(text: "Cancelled: user pressed Esc to abort '\(params.name)'.", annotations: nil, _meta: nil)
+                    .text("Cancelled: user pressed Esc to abort '\(params.name)'.")
                 ], isError: true)
         } catch let error as MCPError {
             fputs(
@@ -2934,9 +2934,7 @@ func setupAndStartServer() async throws -> Server {
                 stderr)
             return .init(
                 content: [
-                    .text(
-                        text: "Error processing parameters for tool '\(params.name)': \(error.localizedDescription)",
-                        annotations: nil, _meta: nil)
+                    .text("Error processing parameters for tool '\(params.name)': \(error.localizedDescription)")
                 ], isError: true)
         } catch {
             fputs(
@@ -2944,9 +2942,7 @@ func setupAndStartServer() async throws -> Server {
                 stderr)
             return .init(
                 content: [
-                    .text(
-                        text: "Unexpected setup error executing tool '\(params.name)': \(error.localizedDescription)",
-                        annotations: nil, _meta: nil)
+                    .text("Unexpected setup error executing tool '\(params.name)': \(error.localizedDescription)")
                 ], isError: true)
         }
     }
@@ -2972,7 +2968,7 @@ struct MCPServer {
             }
             server = try await setupAndStartServer()
 
-            await server.waitUntilCompleted()  // Waits until the server loop finishes/errors
+            try await server.waitUntilFinished()  // Waits until the server loop finishes/errors
 
         } catch {
             fputs("error: main: server setup or run failed: \(error)\n", stderr)

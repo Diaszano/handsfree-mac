@@ -24,7 +24,7 @@ Then point your MCP client at `handsfree-mac` (on `PATH`, or `$(brew --prefix)/b
 
 ### From source
 
-Requires macOS 13+ and Xcode.
+Requires macOS 15+ and Xcode.
 
 ```bash
 git clone https://github.com/Diaszano/handsfree-mac.git

@@ -6,7 +6,7 @@ import PackageDescription
 let package = Package(
     name: "handsfree-mac",
     platforms: [
-        .macOS(.v13)
+        .macOS("15.0")
     ],
     dependencies: [
         .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", from: "1.0.0"),

@@ -8,7 +8,7 @@ handsfree-mac is a Model Context Protocol (MCP) server written in Swift that giv
 
 - GitHub: https://github.com/Diaszano/handsfree-mac
 - License: BSL 1.1
-- Requires: macOS 13+, Swift 5.9+, Xcode Command Line Tools
+- Requires: macOS 15+, Swift 5.9+, Xcode Command Line Tools
 
 ## Who It Is For
 
