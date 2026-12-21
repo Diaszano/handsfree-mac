@@ -1,5 +1,5 @@
 /// Standalone screenshot helper — runs in a subprocess so that ReplayKit
-/// (loaded as a side-effect of CGWindowListCreateImage) dies with the process
+/// (loaded as a side-effect of the window capture) dies with the process
 /// instead of spinning forever in the parent MCP server.
 ///
 /// Usage: screenshot-helper <windowID> <outputPath> [--click <x>,<y> --bounds <x>,<y>,<w>,<h>]
@@ -7,6 +7,31 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import ScreenCaptureKit
+
+/// Captura uma janela via ScreenCaptureKit (CGWindowListCreateImage não existe mais a partir do macOS 15).
+func captureWindow(_ windowID: CGWindowID) -> CGImage? {
+    let done = DispatchSemaphore(value: 0)
+    var result: CGImage?
+    SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: false) { content, _ in
+        guard let window = content?.windows.first(where: { $0.windowID == windowID }) else {
+            done.signal()
+            return
+        }
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        let config = SCStreamConfiguration()
+        // Resolução nativa (Retina), como o antigo .bestResolution.
+        config.width = Int(filter.contentRect.width * CGFloat(filter.pointPixelScale))
+        config.height = Int(filter.contentRect.height * CGFloat(filter.pointPixelScale))
+        config.showsCursor = false
+        SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) { image, _ in
+            result = image
+            done.signal()
+        }
+    }
+    done.wait()
+    return result
+}
 
 func scaled(_ image: CGImage, toWidth width: Int) -> CGImage? {
     let height = max(1, image.height * width / image.width)
@@ -61,11 +86,8 @@ func main() -> Int32 {
     }
 
     // Capture the window image
-    guard
-        let image = CGWindowListCreateImage(
-            .null, .optionIncludingWindow, windowID, [.boundsIgnoreFraming, .bestResolution])
-    else {
-        fputs("error: CGWindowListCreateImage failed for window \(windowID)\n", stderr)
+    guard let image = captureWindow(windowID) else {
+        fputs("error: window capture failed for window \(windowID)\n", stderr)
         return 1
     }
 
