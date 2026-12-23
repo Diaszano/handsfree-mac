@@ -1863,6 +1863,8 @@ func setupAndStartServer() async throws -> Server {
         // the focus back to each other's app. Released last, after the focus and cursor are given back.
         await InputQueue.shared.acquire()
         defer { Task { await InputQueue.shared.release() } }
+        // The client left, or gave the call up, while it waited its turn: nobody expects it to act any more
+        if Task.isCancelled { return .init(content: [.text("Cancelled before it started.")], isError: true) }
 
         // In the queue because a paste of another call holds its text on the clipboard. Its own text must reach
         // nothing but the caller: no log, no dump file
@@ -2583,11 +2585,7 @@ struct MCPServer {
 
             try await server.waitUntilFinished()  // Waits until the server loop finishes/errors
 
-            // The client closed right after a paste: let the app read it, then give the user's clipboard back
-            if hasPendingPaste() {
-                try? await Task.sleep(nanoseconds: UInt64(pasteRestoreDelay * 1_000_000_000))
-                restorePendingPaste()
-            }
+            await finishPendingPaste()
 
         } catch {
             fputs("error: main: server setup or run failed: \(error)\n", stderr)

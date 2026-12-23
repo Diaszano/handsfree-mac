@@ -1129,7 +1129,26 @@ def test_paste_then_close(client: MCPClient, pid: int) -> bool:
     script = 'tell application "TextEdit" to get text of front document'
     text = subprocess.run(["osascript", "-e", script], capture_output=True, text=True).stdout.strip()
     clipboard = subprocess.run(["pbpaste"], capture_output=True, text=True).stdout
-    checks = [(f"the app got the text (got {text!r})", text == "COLADO"),
+
+    # A call still in the queue when the client leaves must not act
+    third = MCPClient(SERVER_BIN)
+    third.initialize()
+    started = time.time()
+    for number, (name, arguments) in enumerate((
+        ("handsfree_refresh_traversal", {"pid": pid, "waitFor": "JAMAIS", "waitTimeout": 8}),
+        ("handsfree_clipboard", {"action": "write", "text": "TARDE"}),
+    )):
+        third.proc.stdin.write((json.dumps({
+            "jsonrpc": "2.0", "id": 900 + number, "method": "tools/call",
+            "params": {"name": name, "arguments": arguments}}) + "\n").encode())
+        third.proc.stdin.flush()
+        time.sleep(0.5)
+    third.close()
+    left = time.time() - started
+    queued = subprocess.run(["pbpaste"], capture_output=True, text=True).stdout
+    checks = [(f"a queued call does nothing once the client left (got {queued!r})", queued == "ORIGINAL"),
+              (f"the server does not sit out the wait ({left:.1f} s)", left < 4),
+              (f"the app got the text (got {text!r})", text == "COLADO"),
               (f"the clipboard is back (got {clipboard!r})", clipboard == "ORIGINAL")]
     for name, passed in checks:
         (ok if passed else fail)(name)

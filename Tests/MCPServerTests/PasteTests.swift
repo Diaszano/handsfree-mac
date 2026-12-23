@@ -85,4 +85,22 @@ struct PasteTests {
         #expect(board.string(forType: .string) == "mais novo")
         board.releaseGlobally()
     }
+
+    // The client left while a call was still on its way to Command+V: giving the clipboard back before it would make
+    // the app paste what the user had copied
+    @Test func test_finishPendingPaste_waitsForTheRunningCall() async throws {
+        let board = NSPasteboard(name: NSPasteboard.Name("handsfree-test-\(UUID().uuidString)"))
+        board.clearContents()
+        board.setString("do usuário", forType: .string)
+        let queue = InputQueue()
+        await queue.acquire()  // the running call
+        _ = textInputAction("da IA", requested: true, pasteboard: board)
+        let finish = Task { await finishPendingPaste(queue: queue, pasteboard: board, delay: 0.05) }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        #expect(board.string(forType: .string) == "da IA")
+        await queue.release()
+        await finish.value
+        #expect(board.string(forType: .string) == "do usuário")
+        board.releaseGlobally()
+    }
 }

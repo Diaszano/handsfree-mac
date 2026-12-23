@@ -74,6 +74,18 @@ func restorePendingPaste(_ pasteboard: NSPasteboard = .general) {
     if let pending = pendingPastes.removeValue(forKey: pasteboard.name) { restorePasteboard(pending, to: pasteboard) }
 }
 
+/// For a server whose client left: lets the call still running end (it may be about to press Command+V, and would
+/// paste what the user had copied) and the app read the paste, then gives the user's clipboard back.
+@MainActor
+func finishPendingPaste(
+    queue: InputQueue = .shared, pasteboard: NSPasteboard = .general, delay: Double = pasteRestoreDelay
+) async {
+    await queue.acquire()  // never released: the server is closing
+    guard hasPendingPaste(pasteboard) else { return }
+    try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+    restorePendingPaste(pasteboard)
+}
+
 /// The input action that enters `text`: typing, or Command+V after putting the text on the pasteboard.
 /// A returned restore holds the pasteboard's previous content, for the caller to put back after the action.
 @MainActor
