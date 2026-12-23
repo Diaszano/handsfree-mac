@@ -2029,37 +2029,8 @@ func setupAndStartServer() async throws -> Server {
                     savedCursorPos = CGPoint(x: nsPos.x, y: primaryScreen.frame.height - nsPos.y)
                 }
 
-                // Engage input guard — block user input and show overlay
-                let toolDesc: String
-                switch params.name {
-                case openAppTool.name:
-                    let id = params.arguments?["identifier"]?.stringValue ?? "app"
-                    toolDesc = "Opening \(id)…"
-                case clickTool.name:
-                    toolDesc = "Clicking in app…"
-                case typeTool.name:
-                    toolDesc = "Typing in app…"
-                case pressKeyTool.name:
-                    let key = params.arguments?["keyName"]?.stringValue ?? "key"
-                    toolDesc = "Pressing \(key)…"
-                case scrollTool.name:
-                    toolDesc = "Scrolling in app…"
-                case setValueTool.name:
-                    toolDesc = "Setting AX value in app…"
-                case pressAXTool.name:
-                    toolDesc = "AX-pressing element in app…"
-                case setSelectedTool.name:
-                    toolDesc = "AX-selecting element in app…"
-                case menuTool.name:
-                    toolDesc = "Choosing a menu item…"
-                case dragTool.name:
-                    toolDesc = "Dragging in app…"
-                case hoverTool.name:
-                    toolDesc = "Hovering in app…"
-                default:
-                    toolDesc = "Automating…"
-                }
-                InputGuard.shared.engage(message: "AI: \(toolDesc)")
+                // Block user input and show the overlay
+                InputGuard.shared.engage(message: "AI: \(guardMessage(tool: params.name, arguments: params.arguments))")
                 guardEngaged = true
             }
 
@@ -2319,70 +2290,11 @@ func setupAndStartServer() async throws -> Server {
                     }
                 }
             }
-            let resultTextString = toolResponse.menuListing ?? buildFlatTextResponse(toolResponse)
 
-            // --- Determine if it was an error overall ---
-            var isError =
-                actionResult.primaryActionError != nil
-                || (options.traverseBefore && actionResult.traversalBeforeError != nil)
-                || (options.traverseAfter && actionResult.traversalAfterError != nil)
-                || waitNote?.hasPrefix("timed out") == true
-
-            if isError {
-                fputs(
-                    "warning: handler(CallTool): Action resulted in an error state (primary: \(actionResult.primaryActionError ?? "nil"), before: \(actionResult.traversalBeforeError ?? "nil"), after: \(actionResult.traversalAfterError ?? "nil")).\n",
-                    stderr)
-            }
-
-            // --- Write flat text to file, return compact summary ---
-            let outputDir = responseOutputDir
-
-            let timestamp = Int(Date().timeIntervalSince1970 * 1000)  // ms precision to avoid collisions
-            let safeName = params.name.replacingOccurrences(of: "handsfree_", with: "")
-            let filename = "\(timestamp)_\(safeName).txt"
-            let filepath = "\(outputDir)/\(filename)"
-            var writtenPath: String?
-            var writeError: String?
-            do {
-                try prepareOutputDirectory(outputDir)
-                try resultTextString.write(toFile: filepath, atomically: true, encoding: .utf8)
-                writtenPath = filepath
-                pruneResponseFilesIfDue(in: outputDir)
-            } catch {
-                isError = true
-                writeError =
-                    "Action result: \(actionResult.primaryActionError ?? "completed"); failed to save tree: \(error.localizedDescription)"
-            }
-
-            // --- Capture window screenshot ---
-            var screenshotPath: String?
-            let screenshotFilename = "\(timestamp)_\(safeName).png"
-            let screenshotFilepath = "\(outputDir)/\(screenshotFilename)"
-            // Use the effective PID (could be app-switched)
-            let screenshotPid = toolResponse.appSwitchPid ?? toolResponse.traversalPid ?? options.pidForTraversal
-            let wantsScreenshot = shouldCaptureScreenshot(
-                toolName: params.name, requested: includeScreenshot, isError: isError, inline: inlineScreenshot)
-            // Without the permission macOS hands back an empty image: say so instead (never ask: that opens a dialog)
-            let screenshotNote =
-                wantsScreenshot
-                ? screenRecordingNote(granted: CGPreflightScreenCaptureAccess(), app: hostApp()) : nil
-            if wantsScreenshot, screenshotNote == nil, let pid = screenshotPid {
-                screenshotPath = captureWindowScreenshot(
-                    pid: pid, outputPath: screenshotFilepath, clickPoint: lastClickPoint,
-                    traversalWindowBounds: toolResponse.windowBounds,
-                    maxWidth: inlineScreenshot ? inlineScreenshotMaxWidth : nil)
-            }
-
-            let summary = buildCompactSummary(
-                toolName: params.name, params: params, toolResponse: toolResponse, filepath: writtenPath,
-                fileSize: resultTextString.utf8.count, screenshotPath: screenshotPath, writeError: writeError,
-                fileText: resultTextString, waitNote: waitNote, screenshotNote: screenshotNote)
-
-            var content: [Tool.Content] = [.text(summary)]
-            if inlineScreenshot, let screenshotPath, let image = inlineImageContent(savedPath: screenshotPath) {
-                content.append(image)
-            }
-            return .init(content: content, isError: isError)
+            let report = CallReport(
+                response: toolResponse, outcome: actionResult, options: options, waitNote: waitNote,
+                clickPoint: lastClickPoint, includeScreenshot: includeScreenshot, inlineScreenshot: inlineScreenshot)
+            return writeReport(report, params: params, outputDir: responseOutputDir)
 
         } catch is InputGuardCancelled {
             // Cleanup is shared by all exit paths through defer.

@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import MCP
 
 /// Error thrown when a call must stop: `InputGuard.cancelReason` says why.
 struct InputGuardCancelled: Error, LocalizedError {
@@ -11,6 +12,38 @@ enum CancelReason {
     case escPressed
     /// The watchdog gave the input back to the user while the call was still running.
     case timedOut
+}
+
+/// What the overlay says the call is doing.
+func guardMessage(tool: String, arguments: [String: Value]?) -> String {
+    switch tool {
+    case openAppTool.name:
+        let id = arguments?["identifier"]?.stringValue ?? "app"
+        return "Opening \(id)…"
+    case clickTool.name:
+        return "Clicking in app…"
+    case typeTool.name:
+        return "Typing in app…"
+    case pressKeyTool.name:
+        let key = arguments?["keyName"]?.stringValue ?? "key"
+        return "Pressing \(key)…"
+    case scrollTool.name:
+        return "Scrolling in app…"
+    case setValueTool.name:
+        return "Setting AX value in app…"
+    case pressAXTool.name:
+        return "AX-pressing element in app…"
+    case setSelectedTool.name:
+        return "AX-selecting element in app…"
+    case menuTool.name:
+        return "Choosing a menu item…"
+    case dragTool.name:
+        return "Dragging in app…"
+    case hoverTool.name:
+        return "Hovering in app…"
+    default:
+        return "Automating…"
+    }
 }
 
 /// What a stopped call answers.
