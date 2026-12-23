@@ -30,7 +30,7 @@ Always use `xcrun --toolchain com.apple.dt.toolchain.XcodeDefault swift` for bot
 
 ## MCP Response Files
 
-MCP tool responses are saved as flat text files to a private per-user directory, `$TMPDIR/handsfree-mac/` (mode 0700, files older than 1 day are pruned at startup), to reduce context bloat. Always take the exact path from the `file:` line of the summary. Each tool call returns a compact summary + file path instead of the full traversal data.
+MCP tool responses are saved as flat text files to a private per-user directory, `$TMPDIR/handsfree-mac/` (mode 0700, files older than 1 day are pruned at startup and hourly), to reduce context bloat. Always take the exact path from the `file:` line of the summary. Each tool call returns a compact summary + file path instead of the full traversal data.
 
 **Reading responses:**
 - The summary includes status, PID, app name, file path, screenshot path, and a brief description of what happened
