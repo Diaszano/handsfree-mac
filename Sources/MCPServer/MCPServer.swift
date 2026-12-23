@@ -207,47 +207,6 @@ func actAfterReading(pid: pid_t, options: ActionOptions, _ act: () async throws 
     return before
 }
 
-/// How a click on a known element will go, decided (and, for a press, done) before the app is activated.
-struct ClickPlan: Sendable {
-    /// AXPress was performed: there is nothing left to click.
-    var pressed = false
-    /// The tree as it was before the press.
-    var before: ResponseData?
-    var note: String?
-    /// Center of the element now, for a click with the mouse; nil when it has no frame.
-    var point: CGPoint?
-    /// `[AXButton] "Open"`, for the summary.
-    var target = ""
-}
-
-/// Presses the element `id` names through accessibility when `allowPress` holds and it (or a near ancestor)
-/// takes AXPress; otherwise says where to click. Falls back to the mouse only when the app says the press is
-/// unsupported: any other error may come after the press took effect, and clicking again would act twice.
-@MainActor
-func pressOrLocate(pid: pid_t, id: String, allowPress: Bool, before: ResponseData?, onlyVisible: Bool) throws
-    -> ClickPlan
-{
-    // Resolved before any read: a read replaces the set of elements the store holds
-    let element = try resolveRef(pid: pid, ref: id)
-    let attributes = ElementAttributes(element)
-    var plan = ClickPlan()
-    plan.target =
-        (["[\(attributes.role)]"]
-        + (combinedText(attributes.textParts).map { ["\"\(truncate($0, maxLen: 40))\""] } ?? []))
-        .joined(separator: " ")
-    if allowPress, let target = nearestAccepting(element, maxLevels: 2, parent: axParent, accepts: acceptsPress) {
-        let beforeRead = try before ?? traverseApp(pid: pid, onlyVisibleElements: onlyVisible)
-        if let note = try clickAfterPress(axPress(target), ref: id, pid: pid) {
-            plan.pressed = true
-            plan.before = beforeRead
-            plan.note = note
-            return plan
-        }
-    }
-    if let frame = currentFrame(element) { plan.point = CGPoint(x: frame.midX, y: frame.midY) }
-    return plan
-}
-
 /// What an accessibility tool does to its target.
 enum AXOperation: Sendable {
     case press
@@ -1781,8 +1740,7 @@ func setupAndStartServer() async throws -> Server {
         do {
             // --- Determine Action and Options from MCP Params ---
             var primaryAction: PrimaryAction = .traverseOnly
-            var clickPoint: CGPoint?
-            var clickRef: String?  // the element a synthetic click aims at, when the call named one
+            var resolvedClick = ResolvedClick()
             var clickDouble = false
             var clickRight = false
             var lastClickPoint: CGPoint?  // Track click location for screenshot annotation
@@ -1823,12 +1781,7 @@ func setupAndStartServer() async throws -> Server {
             var windowRequest: WindowRequest?
             var windowOutcome: WindowOutcome?
 
-            // A click on a named element: whether AXPress already did it, and what the summary says about it
-            var axPressed = false
-            var frontBeforePress: NSRunningApplication?
-            var clickMethod: String?
-            var clickTarget: String?
-            var clickNote: String?
+            var clickMethod: String?  // how the action was done, for the summary
 
             // A drag is posted by the server itself after the app is activated
             var dragRequest: (from: CGPoint, to: CGPoint, duration: Double)?
@@ -1874,105 +1827,23 @@ func setupAndStartServer() async throws -> Server {
                 }
 
                 let click = try await parseClick(params.arguments)
-                let requireUnique = click.requireUniqueMatch
-                let isDoubleClick = click.doubleClick
-                let isRightClick = click.rightClick
-                let forceSynthetic = click.synthetic
-                // The element to click, when the call names one: by ref, or the one the text search finds
-                var targetId: String?
-                var rawPoint: CGPoint?
-                switch click.target {
-                case .ref(let ref):
-                    targetId = ref
-                case .point(let point):
-                    rawPoint = point
-                    fputs("log: click_and_traverse: click point \(point)\n", stderr)
-                case .element(let elementSearch, let roleFilter):
-                    // --- Search mode: find element by text match ---
-                    fputs(
-                        "log: click_and_traverse: searching for element '\(elementSearch)' (role: \(roleFilter ?? "any"))\n",
-                        stderr)
-                    let traversal: ResponseData = try await Task { @MainActor in
-                        return try traverseApp(
-                            pid: reqPid, onlyVisibleElements: options.onlyVisibleElements)
-                    }.value
-                    searchTraversal = traversal
-                    let windowBounds = getWindowBoundsFromTraversal(traversal) ?? getWindowBoundsFromAPI(pid: reqPid)
-                    let allBounds = getAllWindowBoundsFromTraversal(traversal)
-                    let enriched = enrichResponseData(traversal, windowBounds: windowBounds, allWindowBounds: allBounds)
+                options.pidForTraversal = reqPid
+                options.traverseBefore = true
+                hasDiff = true
+                resolvedClick = try await resolveClick(click, pid: reqPid, options: options)
+                searchTraversal = resolvedClick.before
+                clickMethod = resolvedClick.method
+                clickDouble = click.doubleClick
+                clickRight = click.rightClick
+                if let point = resolvedClick.point { primaryAction = .input(action: .click(point: point)) }
 
-                    let matches = rankElementMatches(enriched.elements, search: elementSearch, role: roleFilter)
-
-                    if requireUnique && matches.count > 1 {
-                        let candidates = matches.map { match in
-                            "\(match.text ?? "") [\(match.role)] x:\(match.x!) y:\(match.y!) w:\(match.width!) h:\(match.height!) visible:\(match.in_viewport == true)"
-                        }.joined(separator: "\n")
-                        throw MCPError.invalidParams("Ambiguous element: \(matches.count) candidates:\n\(candidates)")
-                    }
-                    guard let match = matches.first else {
-                        let roleHint = roleFilter != nil ? " with role '\(roleFilter!)'" : ""
-                        throw MCPError.invalidParams(
-                            "No visible element matching '\(elementSearch)'\(roleHint) found in app (PID \(reqPid)). Use the traversal file to find available elements."
-                        )
-                    }
-                    let center = CGPoint(x: match.x! + match.width! / 2, y: match.y! + match.height! / 2)
-                    rawPoint = center
-                    targetId = match.id
-                    fputs(
-                        "log: click_and_traverse: found \(matches.count) match(es) for '\(elementSearch)'. Clicking '\(match.text ?? "")' [\(match.role)] at center (\(center.x),\(center.y))\n",
-                        stderr)
-                }
-
-                // Chained actions after the click, already checked by parseClick
+                // Chained actions after the click, already checked by parseClick. After the target was found: a
+                // failed search must not touch the user's clipboard
                 if let entry = click.text { additionalActions.append(await enterText(entry)) }
                 if let chained = click.chainedPress {
                     additionalActions.append(chained.action)
                     pressedWithModifiers = pressedWithModifiers || chained.withModifiers
                 }
-
-                if let targetId {
-                    let allowPress = !isDoubleClick && !isRightClick && !forceSynthetic
-                    let before = searchTraversal
-                    let onlyVisible = options.onlyVisibleElements
-                    frontBeforePress = NSWorkspace.shared.frontmostApplication
-                    let plan: ClickPlan
-                    do {
-                        plan = try await Task { @MainActor in
-                            try pressOrLocate(
-                                pid: reqPid, id: targetId, allowPress: allowPress, before: before,
-                                onlyVisible: onlyVisible)
-                        }.value
-                    } catch let error as RefError {
-                        throw MCPError.invalidParams(error.localizedDescription)
-                    }
-                    clickTarget = plan.target
-                    if plan.pressed {
-                        axPressed = true
-                        clickMethod = "ax-press"
-                        clickNote = plan.note
-                        searchTraversal = plan.before
-                        await settle(options)
-                    } else {
-                        clickMethod = "synthetic-click"
-                        rawPoint = plan.point ?? rawPoint
-                    }
-                }
-
-                if axPressed {
-                    primaryAction = .traverseOnly
-                } else {
-                    guard let rawPoint else {
-                        throw MCPError.invalidParams(RefError.noPosition(ref: targetId ?? "").localizedDescription)
-                    }
-                    clickPoint = rawPoint
-                    clickRef = targetId
-                    clickDouble = isDoubleClick
-                    clickRight = isRightClick
-                    primaryAction = .input(action: .click(point: rawPoint))
-                }
-                options.pidForTraversal = reqPid
-                options.traverseBefore = true
-                hasDiff = true
 
             case typeTool.name:
                 let plan = try await planType(params.arguments, pid: pidForOptions)
@@ -2026,14 +1897,14 @@ func setupAndStartServer() async throws -> Server {
                 isRefresh: params.name == refreshTool.name,
                 accessibilityOnly: axRequest != nil || windowRequest != nil || (menuPath != nil && !menuActivates)
                     || pidText != nil || pidKey != nil,
-                pressed: axPressed,
+                pressed: resolvedClick.pressed,
                 chained: !additionalActions.isEmpty)
 
             // --- Save focus and cursor, and engage the input guard, before disruptive actions ---
             // A refresh only reads the tree, which activates nothing, so it has nothing to put back.
             if isDisruptive {
                 // Before the press, when there was one: a press can itself bring the target app forward
-                savedFrontmostApp = frontBeforePress ?? NSWorkspace.shared.frontmostApplication
+                savedFrontmostApp = resolvedClick.frontBeforePress ?? NSWorkspace.shared.frontmostApplication
                 let nsPos = NSEvent.mouseLocation
                 if let primaryScreen = NSScreen.screens.first {
                     savedCursorPos = CGPoint(x: nsPos.x, y: primaryScreen.frame.height - nsPos.y)
@@ -2047,9 +1918,10 @@ func setupAndStartServer() async throws -> Server {
             if isDisruptive, params.name != openAppTool.name, let pid = pidForOptions {
                 await activateApp(pid: pid)
                 try InputGuard.shared.throwIfCancelled()
-                if var point = clickPoint {
+                if var point = resolvedClick.point {
                     // An element outside the window: the app may scroll it to us, which beats the wheel
-                    if let ref = clickRef, !getAllWindowBoundsFromAPI(pid: pid).contains(where: { $0.contains(point) })
+                    if let ref = resolvedClick.ref,
+                        !getAllWindowBoundsFromAPI(pid: pid).contains(where: { $0.contains(point) })
                     {
                         let scrolled = await Task { @MainActor in scrollRefIntoView(pid: pid, ref: ref) }.value
                         if scrolled {
@@ -2058,7 +1930,9 @@ func setupAndStartServer() async throws -> Server {
                             fputs("log: click: scrolled \(ref) into view through accessibility\n", stderr)
                         }
                     }
-                    guard let adjusted = try await scrollIntoViewIfNeeded(pid: pid, point: point, ref: clickRef) else {
+                    guard
+                        let adjusted = try await scrollIntoViewIfNeeded(pid: pid, point: point, ref: resolvedClick.ref)
+                    else {
                         throw MCPError.internalError(
                             "Could not scroll the target at (\(Int(point.x)),\(Int(point.y))) into view, nothing was clicked. Scroll with handsfree_scroll_and_traverse, then click with fresh coordinates."
                         )
@@ -2235,8 +2109,8 @@ func setupAndStartServer() async throws -> Server {
                 actionResult, hasDiff: hasDiff, onlyVisible: options.onlyVisibleElements,
                 scrollDiff: params.name == scrollTool.name)
             toolResponse.method = clickMethod
-            toolResponse.actionTarget = clickTarget
-            toolResponse.actionNote = clickNote
+            toolResponse.actionTarget = resolvedClick.target
+            toolResponse.actionNote = resolvedClick.note
             if let windowOutcome {
                 toolResponse.windowSummary = windowSummary(windowOutcome)
                 toolResponse.actionNote = windowOutcome.note
