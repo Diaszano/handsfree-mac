@@ -1,3 +1,4 @@
+import MCP
 import Testing
 
 @testable import handsfree_mac
@@ -40,5 +41,16 @@ struct InputGuardTests {
             cancelMessage(tool: "t", reason: .timedOut)
                 == "Stopped: 't' ran past the 30 s input limit. Part of the action may have been done: read the app before retrying."
         )
+    }
+
+    @Test func test_guardMessage_saysWhatTheCallDoes() {
+        #expect(
+            guardMessage(tool: "handsfree_open_application_and_traverse", arguments: ["identifier": "Safari"])
+                == "Opening Safari…")
+        #expect(
+            guardMessage(tool: "handsfree_press_key_and_traverse", arguments: ["keyName": "Return"])
+                == "Pressing Return…")
+        #expect(guardMessage(tool: "handsfree_click_and_traverse", arguments: nil) == "Clicking in app…")
+        #expect(guardMessage(tool: "other", arguments: nil) == "Automating…")
     }
 }
