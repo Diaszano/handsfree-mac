@@ -17,6 +17,21 @@ func clampedSeconds(_ value: Double?, default defaultValue: Double, in range: Cl
     return min(max(value, range.lowerBound), range.upperBound)
 }
 
+/// False for a number no coordinate, size or delay can be (NaN, infinite, over a billion): converting it to an
+/// integer would end the process. They come from arguments and from the frames apps report.
+func isUsableNumber(_ value: Double) -> Bool {
+    value.isFinite && abs(value) <= 1e9
+}
+
+/// Seconds to give the app after an action: the caller's `delayAfterAction`, else `seconds`.
+func settleSeconds(_ options: ActionOptions, default seconds: Double = 0.2) -> Double {
+    clampedSeconds(options.delayAfterAction, default: seconds, in: 0...10)
+}
+
+func settle(_ options: ActionOptions, default seconds: Double = 0.2) async {
+    try? await Task.sleep(nanoseconds: UInt64(settleSeconds(options, default: seconds) * 1_000_000_000))
+}
+
 /// The wait that still fits before the input guard's watchdog releases it mid-call, leaving 3 s for the rest.
 func waitBudget(requested: Double, elapsed: Double, watchdog: Double) -> Double {
     max(0.5, min(requested, watchdog - 3 - elapsed))

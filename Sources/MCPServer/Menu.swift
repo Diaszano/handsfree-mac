@@ -305,8 +305,7 @@ func runMenuRequest(
     guard let note = try? clickAfterPress(axPress(item), ref: "", pid: pid) else {
         throw MenuError.notAccepted(path: titles)
     }
-    let settle = clampedSeconds(options.delayAfterAction, default: 0.2, in: 0...10)
-    try? await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
+    await settle(options)
     (outcome.traversalAfter, outcome.traversalAfterError) = read()
     return (outcome, .pressed(note: note, titles: titles))
 }

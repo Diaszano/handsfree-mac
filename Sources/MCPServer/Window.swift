@@ -187,7 +187,7 @@ func runWindowRequest(_ request: WindowRequest, options: ActionOptions) async th
     }
     (outcome.traversalBefore, outcome.traversalBeforeError) = read()
     var note: String?
-    var settle = 0.2
+    var pause = 0.2
     switch request.action {
     case .move:
         var point = request.point ?? .zero
@@ -197,10 +197,10 @@ func runWindowRequest(_ request: WindowRequest, options: ActionOptions) async th
         try set(window, kAXSizeAttribute, AXValueCreate(.cgSize, &size)!, title: title, what: "a new size")
     case .minimize:
         try set(window, kAXMinimizedAttribute, kCFBooleanTrue, title: title, what: "being minimized")
-        settle = 0.6  // the Dock animation
+        pause = 0.6  // the Dock animation
     case .restore:
         try set(window, kAXMinimizedAttribute, kCFBooleanFalse, title: title, what: "being restored")
-        settle = 0.6
+        pause = 0.6
     case .close:
         guard let button = windowAttribute(window, kAXCloseButtonAttribute),
             CFGetTypeID(button) == AXUIElementGetTypeID()
@@ -210,7 +210,7 @@ func runWindowRequest(_ request: WindowRequest, options: ActionOptions) async th
     case .raise:
         if windowAttribute(window, kAXMinimizedAttribute) as? Bool == true {
             try set(window, kAXMinimizedAttribute, kCFBooleanFalse, title: title, what: "being restored")
-            settle = 0.6
+            pause = 0.6
         }
         let error = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
         guard error == .success else {
@@ -220,8 +220,7 @@ func runWindowRequest(_ request: WindowRequest, options: ActionOptions) async th
         AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
         await activateApp(pid: request.pid)
     }
-    settle = clampedSeconds(options.delayAfterAction, default: settle, in: 0...10)
-    try? await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
+    await settle(options, default: pause)
     let frame = currentFrame(window)
     (outcome.traversalAfter, outcome.traversalAfterError) = read()
     if request.action == .close {

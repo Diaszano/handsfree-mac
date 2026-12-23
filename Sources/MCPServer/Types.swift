@@ -30,6 +30,6 @@ struct ActionOptions: Sendable {
     var traverseAfter = false
     var onlyVisibleElements = false
     var pidForTraversal: pid_t?
-    /// Seconds to wait after the action, for the app to react before the tree is read again.
-    var delayAfterAction = 0.2
+    /// Seconds to wait after the action, for the app to react before the tree is read again (see `settle`).
+    var delayAfterAction: Double?
 }

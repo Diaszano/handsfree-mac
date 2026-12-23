@@ -138,7 +138,8 @@ func currentFrame(_ element: AXUIElement, allowEmpty: Bool = false) -> CGRect? {
         return AXValueGetValue(ref as! AXValue, type, &result) ? result : nil
     }
     guard let origin = value(kAXPositionAttribute, .cgPoint, CGPoint.zero),
-        let size = value(kAXSizeAttribute, .cgSize, CGSize.zero), allowEmpty || (size.width > 0 && size.height > 0)
+        let size = value(kAXSizeAttribute, .cgSize, CGSize.zero), allowEmpty || (size.width > 0 && size.height > 0),
+        [origin.x, origin.y, size.width, size.height].allSatisfy({ isUsableNumber($0) })
     else { return nil }
     return CGRect(origin: origin, size: size)
 }

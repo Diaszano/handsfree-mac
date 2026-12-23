@@ -26,8 +26,8 @@ func findResponseText(lines: [String], total: Int) -> String {
 }
 
 /// `handsfree_find`: a fresh read of the app, searched here, answered inline. No file, no screenshot, no guard.
-func runFind(arguments: [String: Value]?, pid: pid_t?) async throws -> String {
-    let pid = try requirePid(pid, for: "find")
+func runFind(arguments: [String: Value]?) async throws -> String {
+    let pid = try requirePid(try getPid(from: arguments), for: "find")
     let text = try getOptionalString(from: arguments, key: "text")
     let role = try getOptionalString(from: arguments, key: "role")
     let onlyVisible = try getOptionalBool(from: arguments, key: "onlyVisible") ?? true
