@@ -28,10 +28,7 @@ func findAXElementAtPoint(
 
     let containsPoint = currentFrame(root, allowEmpty: true)?.contains(point) ?? false
 
-    var childrenRef: CFTypeRef?
-    if AXUIElementCopyAttributeValue(root, "AXChildren" as CFString, &childrenRef) == .success,
-        let children = childrenRef as? [AXUIElement]
-    {
+    if let children = axAttribute(root, kAXChildrenAttribute) as? [AXUIElement] {
         for child in children {
             if let found = findAXElementAtPoint(root: child, point: point, maxDepth: maxDepth - 1, budget: budget) {
                 return found
@@ -44,23 +41,11 @@ func findAXElementAtPoint(
 /// Get the text (AXValue or AXTitle) of an AX element.
 /// If the element itself has no text, search its children (e.g. AXRow -> AXCell -> AXStaticText).
 func getAXElementText(_ element: AXUIElement, searchChildren: Bool = true, maxDepth: Int = 4) -> String? {
-    var valueRef: CFTypeRef?
-    if AXUIElementCopyAttributeValue(element, "AXValue" as CFString, &valueRef) == .success,
-        let str = valueRef as? String, !str.isEmpty
-    {
-        return str
-    }
-    if AXUIElementCopyAttributeValue(element, "AXTitle" as CFString, &valueRef) == .success,
-        let str = valueRef as? String, !str.isEmpty
-    {
-        return str
-    }
+    if let str = axAttribute(element, kAXValueAttribute) as? String, !str.isEmpty { return str }
+    if let str = axAttribute(element, kAXTitleAttribute) as? String, !str.isEmpty { return str }
     // For container elements (AXRow, AXCell), check children for text
     if searchChildren, maxDepth > 0 {
-        var childrenRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(element, "AXChildren" as CFString, &childrenRef) == .success,
-            let children = childrenRef as? [AXUIElement]
-        {
+        if let children = axAttribute(element, kAXChildrenAttribute) as? [AXUIElement] {
             for child in children {
                 if let childText = getAXElementText(child, searchChildren: true, maxDepth: maxDepth - 1) {
                     return childText
@@ -81,9 +66,9 @@ func isTextUnique(root: AXUIElement, text: String) -> Bool {
             count += 1
             return  // a button's label repeats its title: the same target, not a twin
         }
-        var childrenRef: CFTypeRef?
-        AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &childrenRef)
-        for child in childrenRef as? [AXUIElement] ?? [] { walk(child, depth: depth - 1) }
+        for child in axAttribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
+            walk(child, depth: depth - 1)
+        }
     }
     walk(root, depth: 25)
     return count == 1 && !budget.isSpent
@@ -106,10 +91,7 @@ func findElementByText(
         }
     }
 
-    var childrenRef: CFTypeRef?
-    if AXUIElementCopyAttributeValue(root, "AXChildren" as CFString, &childrenRef) == .success,
-        let children = childrenRef as? [AXUIElement]
-    {
+    if let children = axAttribute(root, kAXChildrenAttribute) as? [AXUIElement] {
         for child in children {
             if let found = findElementByText(
                 root: child, text: text, viewport: viewport, maxDepth: maxDepth - 1, budget: budget)
@@ -127,9 +109,9 @@ func hittableRole(appElement: AXUIElement, point: CGPoint) -> String? {
     var hit: AXUIElement?
     guard AXUIElementCopyElementAtPosition(appElement, Float(point.x), Float(point.y), &hit) == .success, let hit
     else { return nil }
-    var roleRef: CFTypeRef?
-    AXUIElementCopyAttributeValue(hit, kAXRoleAttribute as CFString, &roleRef)
-    guard let role = roleRef as? String, role != "AXMenuBar", role != "AXApplication" else { return nil }
+    guard let role = axAttribute(hit, kAXRoleAttribute) as? String, role != "AXMenuBar", role != "AXApplication" else {
+        return nil
+    }
     return role
 }
 

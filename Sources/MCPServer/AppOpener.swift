@@ -39,7 +39,6 @@ func appLocation(for identifier: String) -> (url: URL, bundleID: String?)? {
 /// keeps its pid.
 @MainActor
 func openApplication(identifier: String) async throws -> AppOpenerResult {
-    let start = Date()
     guard !identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
         throw AppOpenerError.appNotFound(identifier: "(empty)")
     }
@@ -60,8 +59,7 @@ func openApplication(identifier: String) async throws -> AppOpenerResult {
         }
     }
     func result(_ pid: pid_t) -> AppOpenerResult {
-        AppOpenerResult(
-            pid: pid, appName: name, processingTimeSeconds: String(format: "%.3f", Date().timeIntervalSince(start)))
+        AppOpenerResult(pid: pid, appName: name)
     }
     do {
         let opened = try await workspace.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())

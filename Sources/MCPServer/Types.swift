@@ -2,10 +2,9 @@
 import CoreGraphics
 import Foundation
 
-struct AppOpenerResult: Codable, Sendable {
+struct AppOpenerResult: Sendable {
     let pid: pid_t
     let appName: String
-    let processingTimeSeconds: String
 }
 
 /// Mouse and keyboard input posted to the HID stream: it lands in the app in front.
