@@ -1651,7 +1651,7 @@ func setupAndStartServer() async throws -> Server {
 
     let server = Server(
         name: "handsfree-mac",
-        version: "1.4.2",  // x-release-please-version
+        version: "1.4.3",  // x-release-please-version
         instructions: serverInstructions,
         capabilities: .init(
             tools: .init(listChanged: false)

@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.4.3](https://github.com/Diaszano/handsfree-mac/compare/v1.4.2...v1.4.3) (2026-12-23)
+
+### Bug Fixes
+
+* require macOS 15 and declare BUSL-1.1 in the Homebrew formula ([#55](https://github.com/Diaszano/handsfree-mac/issues/55)) ([95001c5](https://github.com/Diaszano/handsfree-mac/commit/95001c538c9e5dc290bd910e2f0569f189c106d0))
+
 ## [1.4.2](https://github.com/Diaszano/handsfree-mac/compare/v1.4.1...v1.4.2) (2026-12-23)
 
 ### Bug Fixes
