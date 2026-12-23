@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.4.2](https://github.com/Diaszano/handsfree-mac/compare/v1.4.1...v1.4.2) (2026-12-23)
+
+### Bug Fixes
+
+* close the gaps left by the final review ([#51](https://github.com/Diaszano/handsfree-mac/issues/51)) ([7891f50](https://github.com/Diaszano/handsfree-mac/commit/7891f503c52caae65023e5242ab68c82531754a5))
+* keep the user's clipboard when calls overlap or the server closes ([#48](https://github.com/Diaszano/handsfree-mac/issues/48)) ([817ef6f](https://github.com/Diaszano/handsfree-mac/commit/817ef6fefd181e2316f62002faa095b703a008ea))
+* never click another element after scrolling to an off-screen target ([#44](https://github.com/Diaszano/handsfree-mac/issues/44)) ([7c1614b](https://github.com/Diaszano/handsfree-mac/commit/7c1614b248d8798cf8d8fb181dc60f560ee0ea73))
+* reject out-of-range numbers instead of crashing ([#45](https://github.com/Diaszano/handsfree-mac/issues/45)) ([a4fa2b4](https://github.com/Diaszano/handsfree-mac/commit/a4fa2b4e6ded6d73ba06054cbd79f6f92bec0345))
+* stop the screenshot helper from aborting on capture ([#46](https://github.com/Diaszano/handsfree-mac/issues/46)) ([9189cd4](https://github.com/Diaszano/handsfree-mac/commit/9189cd4bebc848006973af6835b7b894b1b806dc))
+* stop typing on Esc and when the input guard times out ([#47](https://github.com/Diaszano/handsfree-mac/issues/47)) ([6b375b8](https://github.com/Diaszano/handsfree-mac/commit/6b375b84f66f08fddeeb37ecd787b509b5106129))
+
 ## [1.4.1](https://github.com/Diaszano/handsfree-mac/compare/v1.4.0...v1.4.1) (2026-12-21)
 
 ### Bug Fixes

@@ -1,6 +1,6 @@
 {
   "name": "handsfree-mac",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "private": true,
   "description": "MCP server that lets AI agents control any macOS application through accessibility APIs",
   "keywords": [
