@@ -1,22 +1,8 @@
 {
   "name": "handsfree-mac",
   "version": "1.4.1",
+  "private": true,
   "description": "MCP server that lets AI agents control any macOS application through accessibility APIs",
-  "bin": {
-    "handsfree-mac": "bin/handsfree-mac"
-  },
-  "files": [
-    "bin/",
-    "Sources/",
-    "Package.swift",
-    "Package.resolved",
-    "README.md",
-    "LICENSE"
-  ],
-  "scripts": {
-    "postinstall": "xcrun --toolchain com.apple.dt.toolchain.XcodeDefault swift build -c release",
-    "build": "xcrun --toolchain com.apple.dt.toolchain.XcodeDefault swift build -c release"
-  },
   "keywords": [
     "mcp",
     "macos",
@@ -38,8 +24,5 @@
   },
   "os": [
     "darwin"
-  ],
-  "engines": {
-    "node": ">=16"
-  }
+  ]
 }
