@@ -19,4 +19,20 @@ struct InputTests {
     @Test func test_keyCode_unknownNameIsNil() {
         #expect(keyCode(named: "NoSuchKey") == nil)
     }
+
+    // A key left down would repeat in the user's app
+    @Test func test_postKeys_stopsBetweenKeysNeverInsideOne() {
+        var posted = 0
+        #expect(throws: InputGuardCancelled.self) {
+            try postKeys(
+                typingEvents(for: "abc", source: nil), shouldStop: { posted >= 1 }, post: { _ in posted += 1 })
+        }
+        #expect(posted == 2)
+    }
+
+    @Test func test_postKeys_postsEverythingWhenNotStopped() throws {
+        var posted = 0
+        try postKeys(typingEvents(for: "abc", source: nil), shouldStop: { false }, post: { _ in posted += 1 })
+        #expect(posted == 6)
+    }
 }

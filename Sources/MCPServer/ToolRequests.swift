@@ -192,6 +192,7 @@ func planType(_ args: [String: Value]?, pid: pid_t?) throws -> CallPlan {
         plan.pidText = text
         plan.method = "pid-event"
     } else {
+        try checkTypingLength(text, paste: paste)
         plan.textEntry = (text, paste)
     }
     if let chained {
@@ -250,7 +251,9 @@ func parseClick(_ args: [String: Value]?) throws -> ClickArguments {
     // Chained text and key: an argument error after the press would invite a retry that presses twice
     var text: (String, Bool?)?
     if let value = try getOptionalString(from: args, key: "text"), !value.isEmpty {
-        text = (value, try getOptionalBool(from: args, key: "paste"))
+        let paste = try getOptionalBool(from: args, key: "paste")
+        try checkTypingLength(value, paste: paste)
+        text = (value, paste)
     }
     return ClickArguments(
         target: target, requireUniqueMatch: requireUnique, doubleClick: doubleClick, rightClick: rightClick,

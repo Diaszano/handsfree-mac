@@ -1241,6 +1241,46 @@ def test_browser(client: MCPClient) -> bool:
     return all(passed for _, passed in checks)
 
 
+def test_esc(client: MCPClient, pid: int) -> bool:
+    """Esc stops the typing at once, not only the answer. The key comes from another process, which the input
+    guard treats as the user's."""
+    section("Test: Esc stops the typing")
+    area = _first(_elements(client, pid), "AXTextArea")
+    if not area:
+        info("Skipped: no text area in this app")
+        return True
+    client.call_tool("handsfree_set_value_and_traverse", {"pid": pid, **_box(area), "value": ""})
+    client.call_tool("handsfree_click_and_traverse", {"pid": pid, **_box(area)})
+    # Posted at the HID level, as the keyboard does: System Events posts past the guard's tap
+    script = ("import CoreGraphics\nfor down in [true, false] {\n"
+              "CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: down)?.post(tap: .cghidEventTap) }\nusleep(100000)")
+    esc = threading.Timer(4, lambda: subprocess.run(
+        ["xcrun", "--toolchain", "com.apple.dt.toolchain.XcodeDefault", "swift", "-e", script]))
+    esc.start()
+    started = time.time()
+    result = client.call_tool("handsfree_type_and_traverse",
+                              {"pid": pid, "text": "a" * 700, "paste": False, "activate": True})
+    took = time.time() - started
+    esc.join()
+
+    def typed() -> int:
+        script = 'tell application "TextEdit" to get text of front document'
+        return len(subprocess.run(["osascript", "-e", script], capture_output=True, text=True).stdout.strip())
+
+    count = typed()
+    time.sleep(1)
+    checks = [
+        ("the answer says it was cancelled", "Cancelled: user pressed Esc" in result.raw),
+        (f"it came right after Esc, not after 700 characters ({took:.1f} s)", took < 12),
+        (f"part of the text was typed ({count})", 0 < count < 700),
+        ("nothing more arrives afterwards", typed() == count),
+    ]
+    client.call_tool("handsfree_set_value_and_traverse", {"pid": pid, **_box(area), "value": ""})
+    for name, passed in checks:
+        (ok if passed else fail)(name)
+    return all(passed for _, passed in checks)
+
+
 def test_bad_numbers(client: MCPClient, pid: int) -> bool:
     """Numbers no screen or process can have are errors: converting them used to end the server."""
     section("Test: out-of-range numbers do not end the server")
@@ -1452,7 +1492,7 @@ def main():
     parser = argparse.ArgumentParser(description="MCP server test client")
     parser.add_argument("--test", choices=[
         "all", "tools", "open", "click", "refresh", "type", "press", "scroll", "cap", "visible",
-        "modifiers", "ax", "badmod", "badnum", "paste", "concurrent", "bare_argv0", "apps", "find", "inline", "gone", "bgkey", "menu", "clipboard", "window", "drag", "hover", "browser", "autoscroll", "electron",
+        "modifiers", "ax", "badmod", "badnum", "esc", "paste", "concurrent", "bare_argv0", "apps", "find", "inline", "gone", "bgkey", "menu", "clipboard", "window", "drag", "hover", "browser", "autoscroll", "electron",
     ], default="all", help="'browser' and 'autoscroll' (open Safari) and 'bare_argv0' (starts a second server) are not part of 'all'")
     parser.add_argument("--app", default="TextEdit",
                         help="App to open for tests (default: TextEdit)")
@@ -1521,7 +1561,7 @@ def main():
                 results.append(("type", test_type(client, pid)))
 
         for name, test in (
-            ("modifiers", test_modifiers), ("ax", test_ax_tools), ("badmod", test_invalid_modifier), ("badnum", test_bad_numbers),
+            ("modifiers", test_modifiers), ("ax", test_ax_tools), ("badmod", test_invalid_modifier), ("badnum", test_bad_numbers), ("esc", test_esc),
             ("paste", test_paste), ("apps", test_list_apps), ("find", test_find), ("inline", test_inline_screenshot), ("gone", test_wait_for_gone), ("bgkey", test_background_key), ("menu", test_menu), ("clipboard", test_clipboard),
             ("window", test_window),
             ("drag", test_drag), ("hover", test_hover), ("concurrent", test_concurrent),

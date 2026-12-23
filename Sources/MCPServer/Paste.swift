@@ -1,7 +1,19 @@
 import AppKit
+import MCP
 
 /// Typing costs about 30 ms per character; above this length the text goes through the clipboard instead.
 let pasteThreshold = 200
+
+/// The longest text typed into the app in front: about 24 s, inside the input guard's 30 s.
+let maxTypedCharacters = 800
+
+/// Refuses, before anything is done, a text that `paste: false` would type for longer than the guard lasts.
+func checkTypingLength(_ text: String, paste: Bool?) throws {
+    guard !shouldPaste(text: text, requested: paste), text.count > maxTypedCharacters else { return }
+    throw MCPError.invalidParams(
+        "Typing \(text.count) characters would run past the input limit (max \(maxTypedCharacters) with paste: false). Omit paste, or split the text."
+    )
+}
 
 func shouldPaste(text: String, requested: Bool?) -> Bool {
     requested ?? (text.count > pasteThreshold)

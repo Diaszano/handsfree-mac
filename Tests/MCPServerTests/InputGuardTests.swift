@@ -22,4 +22,23 @@ struct InputGuardTests {
         #expect(!InputGuard.tapStillWanted(engaged: false, generation: 3, startedFor: 3))  // already disengaged
         #expect(!InputGuard.tapStillWanted(engaged: true, generation: 4, startedFor: 3))  // a later call engaged
     }
+
+    // The timer of a call that already ended must not stop the next one
+    @Test func test_reasonAfter_onlyStopsTheCallThatStartedTheTimer() {
+        #expect(
+            InputGuard.reasonAfter(nil, new: .timedOut, engaged: true, generation: 2, startedFor: 2) == .timedOut)
+        #expect(InputGuard.reasonAfter(nil, new: .timedOut, engaged: true, generation: 3, startedFor: 2) == nil)
+        #expect(InputGuard.reasonAfter(nil, new: .timedOut, engaged: false, generation: 2, startedFor: 2) == nil)
+        #expect(
+            InputGuard.reasonAfter(.escPressed, new: .timedOut, engaged: true, generation: 2, startedFor: 2)
+                == .escPressed)
+    }
+
+    @Test func test_cancelMessage_saysWhatStoppedTheCall() {
+        #expect(cancelMessage(tool: "t", reason: .escPressed) == "Cancelled: user pressed Esc to abort 't'.")
+        #expect(
+            cancelMessage(tool: "t", reason: .timedOut)
+                == "Stopped: 't' ran past the 30 s input limit. Part of the action may have been done: read the app before retrying."
+        )
+    }
 }
