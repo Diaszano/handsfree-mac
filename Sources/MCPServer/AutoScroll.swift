@@ -8,6 +8,9 @@ final class WalkBudget {
     private let limit: Int
     init(limit: Int = 4000) { self.limit = limit }
 
+    /// True when elements may have been left out.
+    var isSpent: Bool { seen.count >= limit }
+
     /// False for an element already visited or once the limit is spent.
     func visit(_ element: AXUIElement) -> Bool {
         guard seen.count < limit else { return false }
@@ -68,15 +71,33 @@ func getAXElementText(_ element: AXUIElement, searchChildren: Bool = true, maxDe
     return nil
 }
 
-/// Search the AX tree for an element with matching text, returning its center if within viewport.
-/// Uses a 40px inset margin to ensure the element is well within the visible area, not at the edge.
+/// True when exactly one element under `root` has `text` as its own. False when the walk could not see them all.
+func isTextUnique(root: AXUIElement, text: String) -> Bool {
+    let budget = WalkBudget()
+    var count = 0
+    func walk(_ element: AXUIElement, depth: Int) {
+        guard depth > 0, count < 2, budget.visit(element) else { return }
+        if getAXElementText(element, searchChildren: false) == text {
+            count += 1
+            return  // a button's label repeats its title: the same target, not a twin
+        }
+        var childrenRef: CFTypeRef?
+        AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &childrenRef)
+        for child in childrenRef as? [AXUIElement] ?? [] { walk(child, depth: depth - 1) }
+    }
+    walk(root, depth: 25)
+    return count == 1 && !budget.isSpent
+}
+
+/// Search the AX tree for an element whose own text is `text`, returning its center if within viewport (and not
+/// at its edge). Its own, because a table answers with the text of its first cell and its center is another row.
 func findElementByText(
     root: AXUIElement, text: String, viewport: CGRect, maxDepth: Int = 25, budget: WalkBudget = WalkBudget()
 ) -> CGPoint? {
     guard maxDepth > 0, budget.visit(root) else { return nil }
     let safeViewport = viewport.insetBy(dx: 0, dy: 15)
 
-    if let elementText = getAXElementText(root), elementText == text {
+    if getAXElementText(root, searchChildren: false) == text {
         if let frame = currentFrame(root, allowEmpty: true) {
             let center = CGPoint(x: frame.midX, y: frame.midY)
             if safeViewport.contains(center) {
@@ -136,7 +157,7 @@ func isUncovered(appElement: AXUIElement, center: CGPoint, targetText: String, t
     }
     let hitText = getAXElementText(hit)
     let uncovered = hitIsTarget(hitText: hitText, insideTarget: inside ?? false, targetText: targetText)
-    if !uncovered { fputs("log: isUncovered: \(hitText ?? "an unnamed element") covers \(center)\n", stderr) }
+    if !uncovered { fputs("log: isUncovered: another element covers \(center)\n", stderr) }
     return uncovered
 }
 
@@ -151,17 +172,72 @@ func activeDisplayBounds() -> [CGRect] {
     return ids.prefix(Int(count)).map { CGDisplayBounds($0) }
 }
 
-/// If the target point is outside the window viewport:
-/// 1. Find the element at that point in the AX tree to get its text
-/// 2. Scroll incrementally, targeting the element's x coordinate
-/// 3. After each scroll step, search the AX tree for the element by text
-/// 4. When found within viewport, return its actual position
+/// Where the scroll target is, as far as the app tells.
+enum TargetSight: Equatable {
+    case at(CGPoint)
+    /// Its element is gone, but its text was unique: keep scrolling, it may show up again.
+    case notSeen
+    /// Nothing tells it apart from other elements: clicking would be a guess.
+    case lost
+}
+
+/// `point` after its element went from `start` to `now`. Not the element's center: a group can be far taller
+/// than the window.
+func trackedPoint(_ point: CGPoint, start: CGRect, now: CGRect) -> CGPoint {
+    CGPoint(x: point.x + now.minX - start.minX, y: point.y + now.minY - start.minY)
+}
+
+/// `held` is where the element picked before the scroll is now (nil when the app dropped it) and `heldText` its
+/// text now: lists that reuse rows show another item in the same element. `search` looks for the text on screen.
+func sightTarget(
+    held: CGPoint?, heldText: String?, wantedText: String?, textIsUnique: Bool, search: () -> CGPoint?
+) -> TargetSight {
+    if let held, heldText == wantedText { return .at(held) }
+    guard wantedText != nil, textIsUnique else { return .lost }
+    return search().map { .at($0) } ?? .notSeen
+}
+
+/// Turns the wheel until the target is inside `window`, and gives the point to click. Nil when it cannot be
+/// brought there or was lost on the way.
+func scrollToTarget(
+    from point: CGPoint, window: CGRect, maxSteps: Int = 30, look: () -> TargetSight,
+    isCovered: (CGPoint) -> Bool, wheel: (Int32) async throws -> Void
+) async throws -> CGPoint? {
+    let fromAbove = point.y < window.minY
+    var below = !fromAbove
+    var remaining = fromAbove ? window.minY - point.y : point.y - window.maxY
+    var coveredSteps = 0
+    for _ in 0..<maxSteps {
+        let lines = scrollStepLines(distance: max(remaining, 0), viewportHeight: window.height)
+        try await wheel(below ? -lines : lines)  // negative reveals what is below
+        switch look() {
+        case .lost: return nil
+        case .notSeen: remaining -= CGFloat(lines) * 40
+        case .at(let now):
+            if window.insetBy(dx: 0, dy: 15).contains(now) {
+                // Only content coming down from above passes under a toolbar. Capped (a toolbar is a few lines
+                // tall) so an app that hit-tests oddly is still clicked.
+                guard fromAbove, coveredSteps < 6, isCovered(now) else { return now }
+                coveredSteps += 1
+            }
+            if now.y > window.maxY {
+                (below, remaining) = (true, now.y - window.maxY)
+            } else if now.y < window.minY {
+                (below, remaining) = (false, window.minY - now.y)
+            } else {
+                remaining = 0
+            }
+        }
+    }
+    return nil
+}
+
+/// The point to click for a target at `point`: the same one when it is already reachable, else where the target
+/// is after scrolling it into the window. The target is the element `ref` names, or the one under `point`.
 ///
-/// If the element at the target has no text (common for far off-screen items),
-/// scroll toward the target and keep probing until an element with text appears.
-///
-/// Returns nil when the point is still off-screen after scrolling: clicking there would hit nothing or another app.
-func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
+/// Nil when the target cannot be brought into view or told apart from others: clicking anyway could hit
+/// something else. Throws when the user cancels.
+func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint, ref: String? = nil) async throws -> CGPoint? {
     let appElement = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(appElement, 5.0)
 
@@ -192,182 +268,48 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint) async -> CGPoint? {
         return point
     }
 
-    // Try to find the element and its text
-    let targetElement = findAXElementAtPoint(root: windowElement, point: point)
-    let targetText = targetElement != nil ? getAXElementText(targetElement!) : nil
-
-    let scrollingUp: Bool = point.y > windowBounds.maxY  // need to reveal content below
-    let distance: CGFloat =
-        scrollingUp
-        ? point.y - windowBounds.maxY
-        : windowBounds.minY - point.y
-    let maxSteps = 30
-    var scrolledLines: CGFloat = 0
-    // Only content coming down from above passes under a toolbar. Capped (a toolbar is a few lines tall) so an
-    // app that hit-tests oddly is still clicked, as before.
-    var coveredSteps = 0
-    func mayBeCovered() -> Bool { !scrollingUp && coveredSteps < 6 }
-    /// Wheel delta for the next step, from the distance still to cover. The held element's frame follows the
-    /// scroll, so it gives the live distance (and the direction, should a step overshoot); without it, the
-    /// initial distance minus what was already scrolled.
-    func nextStep() -> Int32 {
-        var below = scrollingUp
-        var remaining = distance - scrolledLines * 40
-        if let element = targetElement, targetText == nil || getAXElementText(element) == targetText,
-            let frame = currentFrame(element, allowEmpty: true)
-        {
-            if frame.midY > windowBounds.maxY {
-                (below, remaining) = (true, frame.midY - windowBounds.maxY)
-            } else if frame.midY < windowBounds.minY {
-                (below, remaining) = (false, windowBounds.minY - frame.midY)
-            } else {
-                remaining = 0
-            }
-        }
-        let lines = scrollStepLines(distance: max(remaining, 0), viewportHeight: windowBounds.height)
-        scrolledLines += CGFloat(lines)
-        return below ? -lines : lines  // negative reveals what is below
-    }
-
-    if let targetText = targetText {
-        // CASE 1: We have the element's text - scroll and search by text
-        fputs(
-            "log: scrollIntoViewIfNeeded: target text=\"\(targetText)\", distance=\(distance)px\n",
-            stderr)
-
-        for step in 1...maxSteps {
-            guard
-                let scrollEvent = CGEvent(
-                    scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: nextStep(), wheel2: 0,
-                    wheel3: 0)
-            else { return nil }
-            scrollEvent.location = CGPoint(x: point.x, y: windowBounds.midY)
-            scrollEvent.post(tap: .cghidEventTap)
-            try? await Task.sleep(nanoseconds: 100_000_000)
-
-            // Cheap check first: the element we already hold (2 AX calls instead of a full tree walk)
-            // Re-check text: lists that reuse rows may show a different item in the same element
-            let heldFrame = targetElement.flatMap { el in
-                getAXElementText(el) == targetText ? currentFrame(el, allowEmpty: true) : nil
-            }
-            if let frame = heldFrame,
-                windowBounds.insetBy(dx: 0, dy: 15).contains(CGPoint(x: frame.midX, y: frame.midY))
-            {
-                let center = CGPoint(x: frame.midX, y: frame.midY)
-                if !mayBeCovered()
-                    || isUncovered(
-                        appElement: appElement, center: center, targetText: targetText, target: targetElement)
-                {
-                    fputs(
-                        "log: scrollIntoViewIfNeeded: \"\(targetText)\" in view at \(frame) after \(step) steps\n",
-                        stderr)
-                    try? await Task.sleep(nanoseconds: 100_000_000)
-                    return center
-                }
-                coveredSteps += 1
-            }
-
-            // Full tree search every 5th step (the app may have recreated the element),
-            // or every step when the held element is gone or shows other text
-            if heldFrame == nil || step % 5 == 0,
-                let foundCenter = findElementByText(root: windowElement, text: targetText, viewport: windowBounds),
-                heldFrame == nil || !mayBeCovered()
-                    || isUncovered(
-                        appElement: appElement, center: foundCenter, targetText: targetText, target: targetElement)
-            {
-                fputs(
-                    "log: scrollIntoViewIfNeeded: found \"\(targetText)\" at \(foundCenter) after \(step) steps\n",
-                    stderr)
-                try? await Task.sleep(nanoseconds: 100_000_000)
-                return foundCenter
-            }
-        }
-        fputs(
-            "warning: scrollIntoViewIfNeeded: could not scroll \"\(targetText)\" into view after \(maxSteps) steps\n",
-            stderr)
-        if let el = targetElement, let frame = currentFrame(el, allowEmpty: true) {
-            fputs("log: scrollIntoViewIfNeeded: final element frame=\(frame)\n", stderr)
-        }
+    let named = await Task { @MainActor in ref.flatMap { try? resolveRef(pid: pid, ref: $0) } }.value
+    guard let target = named ?? findAXElementAtPoint(root: windowElement, point: point),
+        let start = currentFrame(target, allowEmpty: true)
+    else {
+        fputs("warning: scrollIntoViewIfNeeded: no element at \(point) to scroll to\n", stderr)
         return nil
-    } else {
-        // CASE 2: No text at target coordinates (common for far off-screen sidebar items).
-        // Strategy: scroll proportionally to the distance, then probe near the viewport
-        // edge where new content appears. As we scroll, check the bottom/top edge for
-        // newly revealed elements.
-        let distance =
-            point.y > windowBounds.maxY
-            ? point.y - windowBounds.maxY
-            : windowBounds.minY - point.y
-        fputs(
-            "log: scrollIntoViewIfNeeded: no text at \(point), distance=\(distance)px, scrolling and probing edge\n",
-            stderr)
+    }
+    let wantedText = getAXElementText(target)
+    let textIsUnique = wantedText.map { isTextUnique(root: windowElement, text: $0) } ?? false
 
-        // Probe position: near the edge where new content scrolls in
-        let probeY =
-            point.y > windowBounds.maxY
-            ? windowBounds.maxY - 60  // probe near bottom edge
-            : windowBounds.minY + 60  // probe near top edge
-        let probePoint = CGPoint(x: point.x, y: probeY)
-
-        var lastText: String?
-
-        for step in 1...maxSteps {
-            guard
-                let scrollEvent = CGEvent(
-                    scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: nextStep(), wheel2: 0,
-                    wheel3: 0)
-            else { return nil }
-            scrollEvent.location = CGPoint(x: point.x, y: windowBounds.midY)
-            scrollEvent.post(tap: .cghidEventTap)
-            try? await Task.sleep(nanoseconds: 150_000_000)
-
-            // Probe near the viewport edge for newly revealed elements
-            if let element = findAXElementAtPoint(root: windowElement, point: probePoint),
-                let text = getAXElementText(element)
-            {
-                if text != lastText {
-                    fputs("log: scrollIntoViewIfNeeded: edge element after \(step) steps: \"\(text)\"\n", stderr)
-                    lastText = text
-                }
-            }
-
-            // Also check: has the target point come into range? (for shorter distances)
-            if let element = findAXElementAtPoint(root: windowElement, point: point),
-                let text = getAXElementText(element)
-            {
-                fputs("log: scrollIntoViewIfNeeded: target appeared after \(step) steps: \"\(text)\"\n", stderr)
-                // Switch to text-based tracking
-                if let foundCenter = findElementByText(root: windowElement, text: text, viewport: windowBounds) {
-                    fputs("log: scrollIntoViewIfNeeded: \"\(text)\" in viewport at \(foundCenter)\n", stderr)
-                    try? await Task.sleep(nanoseconds: 100_000_000)
-                    return foundCenter
-                }
-                // Nudge a few more steps
-                for step2 in 1...8 {
-                    guard
-                        let se = CGEvent(
-                            scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
-                            wheel1: scrollingUp ? -2 : 2, wheel2: 0, wheel3: 0)
-                    else { return nil }
-                    se.location = CGPoint(x: point.x, y: windowBounds.midY)
-                    se.post(tap: .cghidEventTap)
-                    try? await Task.sleep(nanoseconds: 150_000_000)
-                    if let fc = findElementByText(root: windowElement, text: text, viewport: windowBounds) {
-                        fputs("log: scrollIntoViewIfNeeded: \"\(text)\" at \(fc) after \(step+step2) steps\n", stderr)
-                        try? await Task.sleep(nanoseconds: 100_000_000)
-                        return fc
+    var steps = 0
+    let found = try await scrollToTarget(
+        from: point, window: windowBounds,
+        look: {
+            sightTarget(
+                held: currentFrame(target, allowEmpty: true).map { trackedPoint(point, start: start, now: $0) },
+                heldText: getAXElementText(target), wantedText: wantedText, textIsUnique: textIsUnique,
+                search: {
+                    wantedText.flatMap {
+                        findElementByText(root: windowElement, text: $0, viewport: windowBounds)
                     }
-                }
-                // Fall back to where the element is now, but never to a point still outside the window
-                if let frame = currentFrame(element, allowEmpty: true),
-                    windowBounds.contains(CGPoint(x: frame.midX, y: frame.midY))
-                {
-                    return CGPoint(x: frame.midX, y: frame.midY)
-                }
-                return nil
-            }
-        }
-        fputs("warning: scrollIntoViewIfNeeded: no element appeared after \(maxSteps) scroll steps\n", stderr)
+                })
+        },
+        isCovered: {
+            !isUncovered(appElement: appElement, center: $0, targetText: wantedText ?? "", target: target)
+        },
+        wheel: { lines in
+            try InputGuard.shared.throwIfCancelled()
+            guard
+                let event = CGEvent(
+                    scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: lines, wheel2: 0, wheel3: 0)
+            else { throw InputError(message: "Could not create the scroll event") }
+            event.location = CGPoint(x: point.x, y: windowBounds.midY)
+            event.post(tap: .cghidEventTap)
+            steps += 1
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        })
+    guard let found else {
+        fputs("warning: scrollIntoViewIfNeeded: target not in view after \(steps) steps\n", stderr)
         return nil
     }
+    fputs("log: scrollIntoViewIfNeeded: target in view at \(found) after \(steps) steps\n", stderr)
+    try? await Task.sleep(nanoseconds: 100_000_000)  // let the scroll finish
+    return found
 }

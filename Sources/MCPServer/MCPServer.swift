@@ -2237,7 +2237,7 @@ func setupAndStartServer() async throws -> Server {
                             fputs("log: click: scrolled \(ref) into view through accessibility\n", stderr)
                         }
                     }
-                    guard let adjusted = await scrollIntoViewIfNeeded(pid: pid, point: point) else {
+                    guard let adjusted = try await scrollIntoViewIfNeeded(pid: pid, point: point, ref: clickRef) else {
                         throw MCPError.internalError(
                             "Could not scroll the target at (\(Int(point.x)),\(Int(point.y))) into view, nothing was clicked. Scroll with handsfree_scroll_and_traverse, then click with fresh coordinates."
                         )

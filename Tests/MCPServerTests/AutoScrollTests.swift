@@ -1,0 +1,124 @@
+import CoreGraphics
+import Testing
+
+@testable import handsfree_mac
+
+struct AutoScrollTests {
+    private let here = CGPoint(x: 1, y: 2)
+    private let other = CGPoint(x: 9, y: 9)
+    private let window = CGRect(x: 0, y: 0, width: 400, height: 600)
+
+    // The point asked for is what gets clicked, not the center of a group taller than the window
+    @Test func test_trackedPoint_movesWithTheElement() {
+        let start = CGRect(x: 0, y: 0, width: 100, height: 9000)
+        #expect(
+            trackedPoint(CGPoint(x: 50, y: 2000), start: start, now: start.offsetBy(dx: 0, dy: -1500))
+                == CGPoint(x: 50, y: 500))
+    }
+
+    @Test func test_sightTarget_theHeldElementWinsOverATwin() {
+        #expect(
+            sightTarget(
+                held: here, heldText: "Excluir", wantedText: "Excluir", textIsUnique: false, search: { other })
+                == .at(here))
+    }
+
+    @Test func test_sightTarget_followsAnElementWithoutText() {
+        #expect(
+            sightTarget(held: here, heldText: nil, wantedText: nil, textIsUnique: false, search: { other })
+                == .at(here))
+    }
+
+    @Test func test_sightTarget_neverGuessesAmongTwins() {
+        #expect(
+            sightTarget(held: nil, heldText: nil, wantedText: "Excluir", textIsUnique: false, search: { other })
+                == .lost)
+        #expect(
+            sightTarget(held: nil, heldText: nil, wantedText: nil, textIsUnique: false, search: { other }) == .lost)
+    }
+
+    // A list that reuses its rows shows another item in the same element
+    @Test func test_sightTarget_aReusedElementIsNotTheTarget() {
+        #expect(
+            sightTarget(
+                held: here, heldText: "Outro", wantedText: "Excluir", textIsUnique: false, search: { other }) == .lost)
+    }
+
+    @Test func test_sightTarget_searchesForAUniqueText() {
+        #expect(
+            sightTarget(held: nil, heldText: nil, wantedText: "Único", textIsUnique: true, search: { other })
+                == .at(other))
+        #expect(
+            sightTarget(held: nil, heldText: nil, wantedText: "Único", textIsUnique: true, search: { nil })
+                == .notSeen)
+    }
+
+    /// A list that moves 40 points per wheel line, with the target starting at `y`.
+    private final class List {
+        var y: CGFloat
+        var wheels = 0
+        var covers = 0
+        init(y: CGFloat) { self.y = y }
+        func roll(_ lines: Int32) {
+            wheels += 1
+            y += CGFloat(lines) * 40
+        }
+    }
+
+    private func scroll(
+        _ list: List, look: (() -> TargetSight)? = nil, covered: Bool = false,
+        wheel: ((Int32) async throws -> Void)? = nil
+    ) async throws -> CGPoint? {
+        try await scrollToTarget(
+            from: CGPoint(x: 50, y: list.y), window: window,
+            look: look ?? { .at(CGPoint(x: 50, y: list.y)) },
+            isCovered: { _ in
+                list.covers += 1
+                return covered
+            },
+            wheel: wheel ?? { list.roll($0) })
+    }
+
+    @Test(arguments: [2400.0, -3000.0, 620.0, -20.0]) func test_reachesTheTarget(startY: Double) async throws {
+        let point = try #require(try await scroll(List(y: startY)))
+        #expect(point.y > 15 && point.y < 585)
+    }
+
+    @Test func test_lostTargetStopsWithoutScrollingFurther() async throws {
+        let list = List(y: 5000)
+        let point = try await scroll(
+            list, look: { list.wheels < 2 ? .at(CGPoint(x: 50, y: list.y)) : .lost })
+        #expect(point == nil)
+        #expect(list.wheels == 2)
+    }
+
+    @Test func test_unreachableTargetGivesNil() async throws {
+        let list = List(y: 2400)
+        let point = try await scroll(list, wheel: { _ in list.wheels += 1 })
+        #expect(point == nil)
+        #expect(list.wheels == 30)
+    }
+
+    // Content coming down from above enters the window under the app's toolbar
+    @Test func test_coveredTargetScrollsOnButOnlyFromAbove() async throws {
+        let above = List(y: -100)
+        #expect(try await scroll(above, covered: true) != nil)
+        #expect(above.covers == 6)
+        let below = List(y: 700)
+        #expect(try await scroll(below, covered: true) != nil)
+        #expect(below.covers == 0)
+    }
+
+    @Test func test_cancelStopsTheScroll() async {
+        let list = List(y: 5000)
+        await #expect(throws: InputGuardCancelled.self) {
+            _ = try await scroll(
+                list,
+                wheel: { lines in
+                    if list.wheels == 2 { throw InputGuardCancelled() }
+                    list.roll(lines)
+                })
+        }
+        #expect(list.wheels == 2)
+    }
+}
