@@ -76,7 +76,7 @@ struct AutoScrollTests {
                 list.covers += 1
                 return covered
             },
-            wheel: wheel ?? { list.roll($0) })
+            wheel: wheel ?? { list.roll($0) }, pause: {})
     }
 
     @Test(arguments: [2400.0, -3000.0, 620.0, -20.0]) func test_reachesTheTarget(startY: Double) async throws {
@@ -107,6 +107,25 @@ struct AutoScrollTests {
         let below = List(y: 700)
         #expect(try await scroll(below, covered: true) != nil)
         #expect(below.covers == 0)
+    }
+
+    // An app that animates the wheel is still moving when the target first shows up
+    @Test func test_targetStillMovingIsNotClickedUntilItRests() async throws {
+        var positions: [CGFloat] = [580, 450, 300, 300]
+        let point = try await scroll(
+            List(y: 700), look: { .at(CGPoint(x: 50, y: positions.count > 1 ? positions.removeFirst() : 300)) })
+        #expect(point?.y == 300)
+    }
+
+    @Test func test_targetThatNeverRestsGivesNil() async throws {
+        var y: CGFloat = 100
+        let point = try await scroll(
+            List(y: 700),
+            look: {
+                y = y == 100 ? 200 : 100
+                return .at(CGPoint(x: 50, y: y))
+            })
+        #expect(point == nil)
     }
 
     @Test func test_cancelStopsTheScroll() async {

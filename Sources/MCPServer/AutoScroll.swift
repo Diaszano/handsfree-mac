@@ -197,12 +197,28 @@ func sightTarget(
     return search().map { .at($0) } ?? .notSeen
 }
 
-/// Turns the wheel until the target is inside `window`, and gives the point to click. Nil when it cannot be
+/// What `look` sees once the target stopped moving: an app may animate the wheel. `lost` when it never stops.
+func sightAtRest(
+    _ first: CGPoint, maxLooks: Int = 10, look: () -> TargetSight, pause: () async throws -> Void
+) async throws -> TargetSight {
+    var last = first
+    for _ in 0..<maxLooks {
+        try await pause()
+        let sight = look()
+        guard case .at(let now) = sight else { return sight }
+        if abs(now.x - last.x) < 1, abs(now.y - last.y) < 1 { return sight }
+        last = now
+    }
+    return .lost
+}
+
+/// Turns the wheel until the target rests inside `window`, and gives the point to click. Nil when it cannot be
 /// brought there or was lost on the way.
 func scrollToTarget(
     from point: CGPoint, window: CGRect, maxSteps: Int = 30, look: () -> TargetSight,
-    isCovered: (CGPoint) -> Bool, wheel: (Int32) async throws -> Void
+    isCovered: (CGPoint) -> Bool, wheel: (Int32) async throws -> Void, pause: () async throws -> Void
 ) async throws -> CGPoint? {
+    let reachable = window.insetBy(dx: 0, dy: 15)
     let fromAbove = point.y < window.minY
     var below = !fromAbove
     var remaining = fromAbove ? window.minY - point.y : point.y - window.maxY
@@ -210,11 +226,15 @@ func scrollToTarget(
     for _ in 0..<maxSteps {
         let lines = scrollStepLines(distance: max(remaining, 0), viewportHeight: window.height)
         try await wheel(below ? -lines : lines)  // negative reveals what is below
-        switch look() {
+        var sight = look()
+        if case .at(let first) = sight, reachable.contains(first) {
+            sight = try await sightAtRest(first, look: look, pause: pause)
+        }
+        switch sight {
         case .lost: return nil
         case .notSeen: remaining -= CGFloat(lines) * 40
         case .at(let now):
-            if window.insetBy(dx: 0, dy: 15).contains(now) {
+            if reachable.contains(now) {
                 // Only content coming down from above passes under a toolbar. Capped (a toolbar is a few lines
                 // tall) so an app that hit-tests oddly is still clicked.
                 guard fromAbove, coveredSteps < 6, isCovered(now) else { return now }
@@ -304,12 +324,15 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint, ref: String? = nil) asyn
             event.post(tap: .cghidEventTap)
             steps += 1
             try? await Task.sleep(nanoseconds: 100_000_000)
+        },
+        pause: {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            try InputGuard.shared.throwIfCancelled()
         })
     guard let found else {
         fputs("warning: scrollIntoViewIfNeeded: target not in view after \(steps) steps\n", stderr)
         return nil
     }
     fputs("log: scrollIntoViewIfNeeded: target in view at \(found) after \(steps) steps\n", stderr)
-    try? await Task.sleep(nanoseconds: 100_000_000)  // let the scroll finish
     return found
 }
