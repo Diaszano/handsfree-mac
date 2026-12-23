@@ -180,11 +180,7 @@ func runStep(_ action: PrimaryAction, options: ActionOptions, before: Bool, afte
     var outcome = ActionOutcome()
     func read(_ pid: pid_t?) -> (ResponseData?, String?) {
         guard let pid else { return (nil, "PID unavailable") }
-        do {
-            return (try traverseApp(pid: pid, onlyVisibleElements: options.onlyVisibleElements), nil)
-        } catch {
-            return (nil, error.localizedDescription)
-        }
+        return readTree(pid: pid, options: options)
     }
     if before { (outcome.traversalBefore, outcome.traversalBeforeError) = read(options.pidForTraversal) }
     if case .traverseOnly = action {
@@ -292,17 +288,10 @@ func runAXRequest(_ request: AXRequest, options: ActionOptions) async throws -> 
         guard target != nil else { throw RefError.notAccepted(ref: ref, what: what) }
     }
     var outcome = ActionOutcome(traversalPid: request.pid)
-    func read() -> (ResponseData?, String?) {
-        do {
-            return (try traverseApp(pid: request.pid, onlyVisibleElements: options.onlyVisibleElements), nil)
-        } catch {
-            return (nil, error.localizedDescription)
-        }
-    }
-    (outcome.traversalBefore, outcome.traversalBeforeError) = read()
+    (outcome.traversalBefore, outcome.traversalBeforeError) = readTree(pid: request.pid, options: options)
     outcome.primaryActionError = performAX(request, on: target)
     await settle(options)
-    (outcome.traversalAfter, outcome.traversalAfterError) = read()
+    (outcome.traversalAfter, outcome.traversalAfterError) = readTree(pid: request.pid, options: options)
     return outcome
 }
 
@@ -537,10 +526,7 @@ func getAllWindowBoundsFromTraversal(_ responseData: ResponseData?) -> [CGRect] 
 func getAllWindowBoundsFromAPI(pid: pid_t) -> [CGRect] {
     let appElement = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(appElement, 5.0)
-    var windowsRef: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(appElement, "AXWindows" as CFString, &windowsRef) == .success,
-        let windows = windowsRef as? [AXUIElement]
-    else { return [] }
+    let windows = axAttribute(appElement, kAXWindowsAttribute) as? [AXUIElement] ?? []
     return windows.compactMap { currentFrame($0, allowEmpty: true) }
 }
 
@@ -563,10 +549,7 @@ func scrollPointError(_ point: CGPoint, windows: [CGRect]) -> String? {
 /// Find the window (element + frame) whose frame contains the given point.
 /// Searches all AXWindows of the app; falls back to AXMainWindow if none matches.
 func getWindowContainingPoint(appElement: AXUIElement, point: CGPoint) -> (element: AXUIElement, bounds: CGRect)? {
-    var windowsRef: CFTypeRef?
-    if AXUIElementCopyAttributeValue(appElement, "AXWindows" as CFString, &windowsRef) == .success,
-        let windows = windowsRef as? [AXUIElement]
-    {
+    if let windows = axAttribute(appElement, kAXWindowsAttribute) as? [AXUIElement] {
         for window in windows {
             AXUIElementSetMessagingTimeout(window, 5.0)
             guard let frame = currentFrame(window, allowEmpty: true) else { continue }
@@ -577,9 +560,7 @@ func getWindowContainingPoint(appElement: AXUIElement, point: CGPoint) -> (eleme
         }
     }
     // Fallback to main window
-    var winRef: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(appElement, "AXMainWindow" as CFString, &winRef) == .success else { return nil }
-    let win = winRef as! AXUIElement
+    guard let win = axElement(appElement, kAXMainWindowAttribute) else { return nil }
     AXUIElementSetMessagingTimeout(win, 5.0)
     guard let frame = currentFrame(win, allowEmpty: true) else { return nil }
     fputs("log: getWindowContainingPoint: no window contains \(point), falling back to main window \(frame)\n", stderr)
@@ -590,31 +571,13 @@ func getWindowContainingPoint(appElement: AXUIElement, point: CGPoint) -> (eleme
 func getWindowBoundsFromAPI(pid: pid_t) -> CGRect? {
     let appElement = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(appElement, 5.0)
-
-    var windowValue: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(appElement, "AXMainWindow" as CFString, &windowValue) == .success else {
-        fputs("warning: getWindowBoundsFromAPI: could not get main window for pid \(pid)\n", stderr)
+    guard let window = axElement(appElement, kAXMainWindowAttribute),
+        let frame = currentFrame(window, allowEmpty: true)
+    else {
+        fputs("warning: getWindowBoundsFromAPI: could not get the main window's frame for pid \(pid)\n", stderr)
         return nil
     }
-    let windowElement = windowValue as! AXUIElement
-
-    var positionValue: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(windowElement, "AXPosition" as CFString, &positionValue) == .success else {
-        fputs("warning: getWindowBoundsFromAPI: could not get window position\n", stderr)
-        return nil
-    }
-    var position = CGPoint.zero
-    AXValueGetValue(positionValue as! AXValue, .cgPoint, &position)
-
-    var sizeValue: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(windowElement, "AXSize" as CFString, &sizeValue) == .success else {
-        fputs("warning: getWindowBoundsFromAPI: could not get window size\n", stderr)
-        return nil
-    }
-    var size = CGSize.zero
-    AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
-
-    return CGRect(origin: position, size: size)
+    return frame
 }
 
 /// Where `screenshot-helper` sits: next to the real executable. argv[0] is no help: started through PATH it is a

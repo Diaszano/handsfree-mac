@@ -2,11 +2,6 @@
 import ApplicationServices
 import Foundation
 
-private func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
-    var value: CFTypeRef?
-    return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
-}
-
 /// The smallest element of the app whose frame holds `point`, one of `roles` when any is there. Walks the tree:
 /// the system's hit test stops at the web area in Chromium and returns a static text over a button elsewhere.
 private func element(pid: pid_t, at point: CGPoint, roles: Set<String>, maxNodes: Int = 4000) -> (
@@ -21,17 +16,17 @@ private func element(pid: pid_t, at point: CGPoint, roles: Set<String>, maxNodes
         visited += 1
         if let frame = currentFrame(current, allowEmpty: true), frame.contains(point) {
             let area = frame.width * frame.height
-            if let role = attribute(current, kAXRoleAttribute) as? String, roles.contains(role),
+            if let role = axAttribute(current, kAXRoleAttribute) as? String, roles.contains(role),
                 area < preferred?.area ?? .infinity
             {
                 preferred = (current, area)
             }
             if area < any?.area ?? .infinity { any = (current, area) }
         }
-        queue += attribute(current, kAXChildrenAttribute) as? [AXUIElement] ?? []
+        queue += axAttribute(current, kAXChildrenAttribute) as? [AXUIElement] ?? []
     }
     guard let found = preferred?.element ?? any?.element else { return nil }
-    return (found, attribute(found, kAXRoleAttribute) as? String ?? "<unknown>")
+    return (found, axAttribute(found, kAXRoleAttribute) as? String ?? "<unknown>")
 }
 
 private func act(

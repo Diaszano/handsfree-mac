@@ -36,13 +36,10 @@ func collectApps() -> [AppInfo] {
         .map { app in
             let element = AXUIElementCreateApplication(app.processIdentifier)
             AXUIElementSetMessagingTimeout(element, 1.0)  // an unresponsive app must not stall the whole list
-            var windowsRef: CFTypeRef?
-            AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &windowsRef)
-            let windows = (windowsRef as? [AXUIElement] ?? []).compactMap { window -> AppWindowInfo? in
+            let windowList = axAttribute(element, kAXWindowsAttribute) as? [AXUIElement] ?? []
+            let windows = windowList.compactMap { window -> AppWindowInfo? in
                 guard let frame = currentFrame(window, allowEmpty: true) else { return nil }
-                var titleRef: CFTypeRef?
-                AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &titleRef)
-                return AppWindowInfo(title: titleRef as? String ?? "", frame: frame)
+                return AppWindowInfo(title: axAttribute(window, kAXTitleAttribute) as? String ?? "", frame: frame)
             }
             return AppInfo(
                 pid: app.processIdentifier, name: app.localizedName ?? "", bundleID: app.bundleIdentifier,

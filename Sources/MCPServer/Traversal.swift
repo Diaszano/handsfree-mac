@@ -302,12 +302,22 @@ final class PreparedApps: @unchecked Sendable {
 func enableManualAccessibility(pid: pid_t) -> Bool? {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 5.0)
-    let name = "AXManualAccessibility" as CFString
+    let name = "AXManualAccessibility"
     var settable: DarwinBoolean = false
-    guard AXUIElementIsAttributeSettable(app, name, &settable) == .success, settable.boolValue else { return false }
-    var current: CFTypeRef?
-    if AXUIElementCopyAttributeValue(app, name, &current) == .success, (current as? Bool) == true { return false }
-    return AXUIElementSetAttributeValue(app, name, kCFBooleanTrue) == .success ? true : nil
+    guard AXUIElementIsAttributeSettable(app, name as CFString, &settable) == .success, settable.boolValue
+    else { return false }
+    if axAttribute(app, name) as? Bool == true { return false }
+    return AXUIElementSetAttributeValue(app, name as CFString, kCFBooleanTrue) == .success ? true : nil
+}
+
+/// The app's tree, or the text of the error that kept it from being read.
+@MainActor
+func readTree(pid: pid_t, options: ActionOptions) -> (ResponseData?, String?) {
+    do {
+        return (try traverseApp(pid: pid, onlyVisibleElements: options.onlyVisibleElements), nil)
+    } catch {
+        return (nil, error.localizedDescription)
+    }
 }
 
 @MainActor
@@ -335,11 +345,6 @@ private func readAppTree(pid: pid_t, onlyVisibleElements: Bool) throws -> Respon
     var collected: [(data: ElementData, element: AXUIElement)] = []
     var queue: [(element: AXUIElement, depth: Int)] = [(appElement, 0)]
     var readIndex = 0
-
-    func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
-        var value: CFTypeRef?
-        return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
-    }
 
     while readIndex < queue.count {
         if collected.count >= maxElements || visited.count >= maxElements
@@ -376,13 +381,10 @@ private func readAppTree(pid: pid_t, onlyVisibleElements: Bool) throws -> Respon
 
         if depth == 0 {
             // Only the app itself has these; windows go first so every window is reached before any depth
-            for window in attribute(element, kAXWindowsAttribute) as? [AXUIElement] ?? [] {
+            for window in axAttribute(element, kAXWindowsAttribute) as? [AXUIElement] ?? [] {
                 queue.append((window, depth + 1))
             }
-            if let main = attribute(element, kAXMainWindowAttribute), CFGetTypeID(main) == AXUIElementGetTypeID() {
-                // swiftlint:disable:next force_cast
-                queue.append((main as! AXUIElement, depth + 1))
-            }
+            if let main = axElement(element, kAXMainWindowAttribute) { queue.append((main, depth + 1)) }
         }
         // Ranged, so a container with thousands of children cannot stall the read
         var childCount: CFIndex = 0
