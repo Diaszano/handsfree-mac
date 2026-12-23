@@ -68,6 +68,12 @@ func restorePasteboard(_ restore: PasteRestore, to pasteboard: NSPasteboard = .g
     if !items.isEmpty { pasteboard.writeObjects(items) }
 }
 
+/// Puts the user's content back now, for a server about to close: the restore it scheduled would never run.
+@MainActor
+func restorePendingPaste(_ pasteboard: NSPasteboard = .general) {
+    if let pending = pendingPastes.removeValue(forKey: pasteboard.name) { restorePasteboard(pending, to: pasteboard) }
+}
+
 /// The input action that enters `text`: typing, or Command+V after putting the text on the pasteboard.
 /// A returned restore holds the pasteboard's previous content, for the caller to put back after the action.
 @MainActor

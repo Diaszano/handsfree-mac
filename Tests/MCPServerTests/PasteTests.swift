@@ -61,4 +61,28 @@ struct PasteTests {
         if case .type(let text) = action { #expect(text == "oi") } else { Issue.record("expected typing") }
         #expect(restore == nil)
     }
+
+    // The server is closing: the timer that would give the clipboard back will not run
+    @Test func test_restorePendingPaste_givesTheUsersContentBackOnce() {
+        let board = NSPasteboard(name: NSPasteboard.Name("handsfree-test-\(UUID().uuidString)"))
+        board.clearContents()
+        board.setString("do usuário", forType: .string)
+        restorePendingPaste(board)
+        #expect(board.string(forType: .string) == "do usuário")  // nothing pending, nothing changed
+        _ = textInputAction("da IA", requested: true, pasteboard: board)
+        restorePendingPaste(board)
+        #expect(board.string(forType: .string) == "do usuário")
+        #expect(!hasPendingPaste(board))
+        board.releaseGlobally()
+    }
+
+    @Test func test_restorePendingPaste_keepsWhatWasCopiedSince() {
+        let board = NSPasteboard(name: NSPasteboard.Name("handsfree-test-\(UUID().uuidString)"))
+        _ = textInputAction("da IA", requested: true, pasteboard: board)
+        board.clearContents()
+        board.setString("mais novo", forType: .string)
+        restorePendingPaste(board)
+        #expect(board.string(forType: .string) == "mais novo")
+        board.releaseGlobally()
+    }
 }
