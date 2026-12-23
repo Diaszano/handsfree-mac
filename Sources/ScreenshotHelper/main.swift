@@ -85,6 +85,10 @@ func main() -> Int32 {
         }
     }
 
+    // A command-line process has no window server connection until AppKit opens one, and ScreenCaptureKit aborts
+    // without it (CGS_REQUIRE_INIT)
+    _ = NSApplication.shared
+
     // Capture the window image
     guard let image = captureWindow(windowID) else {
         fputs("error: window capture failed for window \(windowID)\n", stderr)
