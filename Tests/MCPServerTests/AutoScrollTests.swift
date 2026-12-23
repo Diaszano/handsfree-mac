@@ -128,6 +128,33 @@ struct AutoScrollTests {
         #expect(point == nil)
     }
 
+    // The layout shifted between the read that gave the point and the click
+    @Test func test_pointOnTarget_usesTheCenterOnlyWhenTheElementLeftThePoint() {
+        let frame = CGRect(x: 0, y: 100, width: 40, height: 20)
+        #expect(pointOnTarget(CGPoint(x: 5, y: 105), frame: frame) == CGPoint(x: 5, y: 105))
+        #expect(pointOnTarget(CGPoint(x: 5, y: 300), frame: frame) == CGPoint(x: 20, y: 110))
+        #expect(pointOnTarget(CGPoint(x: 5, y: 300), frame: nil) == CGPoint(x: 5, y: 300))
+    }
+
+    // Wheeling down moves content up: a held row that lands far below is the same element showing another item
+    @Test func test_jumpedAgainst_onlyForALeapAgainstTheWheel() {
+        #expect(jumpedAgainst(wheel: -5, from: 100, to: 650, window: 600))
+        #expect(jumpedAgainst(wheel: 5, from: 500, to: -50, window: 600))
+        #expect(!jumpedAgainst(wheel: -5, from: 700, to: 100, window: 600))
+        #expect(!jumpedAgainst(wheel: -5, from: 500, to: 560, window: 600))  // the bounce at the end of a page
+    }
+
+    @Test func test_sightTarget_aReusedElementWithTheSameTextIsNotTheTarget() {
+        func sight(unique: Bool, jumped: Bool) -> TargetSight {
+            sightTarget(
+                held: CGPoint(x: 1, y: 2), heldText: "Excluir", wantedText: "Excluir", textIsUnique: unique,
+                jumped: jumped, search: { nil })
+        }
+        #expect(sight(unique: false, jumped: true) == .lost)
+        #expect(sight(unique: false, jumped: false) == .at(CGPoint(x: 1, y: 2)))
+        #expect(sight(unique: true, jumped: true) == .at(CGPoint(x: 1, y: 2)))
+    }
+
     @Test func test_cancelStopsTheScroll() async {
         let list = List(y: 5000)
         await #expect(throws: InputGuardCancelled.self) {

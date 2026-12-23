@@ -169,12 +169,27 @@ func trackedPoint(_ point: CGPoint, start: CGRect, now: CGRect) -> CGPoint {
     CGPoint(x: point.x + now.minX - start.minX, y: point.y + now.minY - start.minY)
 }
 
+/// `point`, or the center of `frame` when the element left the point since it was computed: activating the app
+/// can shift its layout.
+func pointOnTarget(_ point: CGPoint, frame: CGRect?) -> CGPoint {
+    guard let frame, !frame.contains(point) else { return point }
+    return CGPoint(x: frame.midX, y: frame.midY)
+}
+
+/// True when an element leapt against the wheel by more than half the window: a list gave it to another row. A page
+/// that bounces at its end moves far less.
+func jumpedAgainst(wheel lines: Int32, from: CGFloat, to: CGFloat, window height: CGFloat) -> Bool {
+    (lines < 0 ? to - from : from - to) > height / 2
+}
+
 /// `held` is where the element picked before the scroll is now (nil when the app dropped it) and `heldText` its
-/// text now: lists that reuse rows show another item in the same element. `search` looks for the text on screen.
+/// text now: lists that reuse rows show another item in the same element, which `jumped` (see `jumpedAgainst`)
+/// tells even when both items have the same text. `search` looks for the text on screen.
 func sightTarget(
-    held: CGPoint?, heldText: String?, wantedText: String?, textIsUnique: Bool, search: () -> CGPoint?
+    held: CGPoint?, heldText: String?, wantedText: String?, textIsUnique: Bool, jumped: Bool = false,
+    search: () -> CGPoint?
 ) -> TargetSight {
-    if let held, heldText == wantedText { return .at(held) }
+    if let held, heldText == wantedText, textIsUnique || !jumped { return .at(held) }
     guard wantedText != nil, textIsUnique else { return .lost }
     return search().map { .at($0) } ?? .notSeen
 }
@@ -243,7 +258,17 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint, ref: String? = nil) asyn
     let appElement = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(appElement, 5.0)
 
-    guard let (windowElement, windowBounds) = getWindowContainingPoint(appElement: appElement, point: point) else {
+    let named = await Task { @MainActor in ref.flatMap { try? resolveRef(pid: pid, ref: $0) } }.value
+    let point = pointOnTarget(point, frame: named.flatMap { currentFrame($0) })
+
+    var container = getWindowContainingPoint(appElement: appElement, point: point)
+    // No window holds the point: scroll the one the element belongs to, which may not be the main one
+    if container?.bounds.contains(point) != true, let own = named.flatMap({ axElement($0, kAXWindowAttribute) }),
+        let bounds = currentFrame(own)
+    {
+        container = (own, bounds)
+    }
+    guard let (windowElement, windowBounds) = container else {
         // An app without windows (a menu bar extra) is clicked where asked, but only at a point that exists
         let displays = activeDisplayBounds()
         let reachable = displays.isEmpty || isOnADisplay(point, displays: displays)
@@ -270,7 +295,12 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint, ref: String? = nil) asyn
         return point
     }
 
-    let named = await Task { @MainActor in ref.flatMap { try? resolveRef(pid: pid, ref: $0) } }.value
+    // Beyond the left or right edge the wheel does not help, and would turn over whatever is there
+    guard (windowBounds.minX...windowBounds.maxX).contains(point.x) else {
+        fputs("warning: scrollIntoViewIfNeeded: \(point) is beside the window, not scrolling\n", stderr)
+        return nil
+    }
+
     guard let target = named ?? findAXElementAtPoint(root: windowElement, point: point),
         let start = currentFrame(target, allowEmpty: true)
     else {
@@ -281,12 +311,20 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint, ref: String? = nil) asyn
     let textIsUnique = wantedText.map { isTextUnique(root: windowElement, text: $0) } ?? false
 
     var steps = 0
+    var lastLines: Int32 = 0
+    var lastY = start.minY
     let found = try await scrollToTarget(
         from: point, window: windowBounds,
         look: {
-            sightTarget(
-                held: currentFrame(target, allowEmpty: true).map { trackedPoint(point, start: start, now: $0) },
+            let now = currentFrame(target, allowEmpty: true)
+            let jumped = now.map {
+                jumpedAgainst(wheel: lastLines, from: lastY, to: $0.minY, window: windowBounds.height)
+            }
+            lastY = now?.minY ?? lastY
+            return sightTarget(
+                held: now.map { trackedPoint(point, start: start, now: $0) },
                 heldText: getAXElementText(target), wantedText: wantedText, textIsUnique: textIsUnique,
+                jumped: jumped ?? false,
                 search: {
                     wantedText.flatMap {
                         findElementByText(root: windowElement, text: $0, viewport: windowBounds)
@@ -305,6 +343,7 @@ func scrollIntoViewIfNeeded(pid: pid_t, point: CGPoint, ref: String? = nil) asyn
             event.location = CGPoint(x: point.x, y: windowBounds.midY)
             event.post(tap: .cghidEventTap)
             steps += 1
+            lastLines = lines
             try? await Task.sleep(nanoseconds: 100_000_000)
         },
         pause: {
