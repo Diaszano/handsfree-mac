@@ -197,6 +197,16 @@ func runStep(_ action: PrimaryAction, options: ActionOptions, before: Bool, afte
     return outcome
 }
 
+/// Reads the tree, acts, lets the app settle. Returns the read from before the action.
+func actAfterReading(pid: pid_t, options: ActionOptions, _ act: () async throws -> Void) async throws -> ResponseData {
+    let before = try await Task { @MainActor in
+        try traverseApp(pid: pid, onlyVisibleElements: options.onlyVisibleElements)
+    }.value
+    try await act()
+    await settle(options)
+    return before
+}
+
 /// How a click on a known element will go, decided (and, for a press, done) before the app is activated.
 struct ClickPlan: Sendable {
     /// AXPress was performed: there is nothing left to click.
@@ -2072,36 +2082,27 @@ func setupAndStartServer() async throws -> Server {
             }
 
             if let drag = dragRequest, let pid = pidForOptions {
-                let onlyVisible = options.onlyVisibleElements
-                searchTraversal = try await Task { @MainActor in
-                    try traverseApp(pid: pid, onlyVisibleElements: onlyVisible)
-                }.value
-                try InputGuard.shared.throwIfCancelled()
-                try await dragMouse(
-                    from: drag.from, to: drag.to, duration: drag.duration,
-                    shouldStop: { InputGuard.shared.wasCancelled })
-                await settle(options)
+                searchTraversal = try await actAfterReading(pid: pid, options: options) {
+                    try InputGuard.shared.throwIfCancelled()
+                    try await dragMouse(
+                        from: drag.from, to: drag.to, duration: drag.duration,
+                        shouldStop: { InputGuard.shared.wasCancelled })
+                }
                 try InputGuard.shared.throwIfCancelled()
             }
 
             if let text = pidText, let pid = pidForOptions {
-                let onlyVisible = options.onlyVisibleElements
-                searchTraversal = try await Task { @MainActor in
-                    try traverseApp(pid: pid, onlyVisibleElements: onlyVisible)
-                }.value
-                fputs("log: handler(CallTool): sending text to the process (content not logged)\n", stderr)
-                await typeText(text, toPid: pid)
-                await settle(options)
+                searchTraversal = try await actAfterReading(pid: pid, options: options) {
+                    fputs("log: handler(CallTool): sending text to the process (content not logged)\n", stderr)
+                    await typeText(text, toPid: pid)
+                }
             }
 
             if let key = pidKey, let pid = pidForOptions {
-                let onlyVisible = options.onlyVisibleElements
-                searchTraversal = try await Task { @MainActor in
-                    try traverseApp(pid: pid, onlyVisibleElements: onlyVisible)
-                }.value
-                fputs("log: handler(CallTool): sending a key to the process\n", stderr)
-                await pressKey(code: key.code, flags: key.flags, toPid: pid)
-                await settle(options)
+                searchTraversal = try await actAfterReading(pid: pid, options: options) {
+                    fputs("log: handler(CallTool): sending a key to the process\n", stderr)
+                    await pressKey(code: key.code, flags: key.flags, toPid: pid)
+                }
             }
 
             // Composed mode clears hasDiff, but app-switch detection still applies to every input action
