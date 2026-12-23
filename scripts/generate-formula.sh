@@ -17,14 +17,14 @@ class HandsfreeMac < Formula
   homepage "https://github.com/Diaszano/handsfree-mac"
   url "https://github.com/Diaszano/handsfree-mac/releases/download/v$version/handsfree-mac-$version.tar.gz"
   sha256 "$sha"
-  license "MIT"
+  license "BUSL-1.1"
 
   livecheck do
     url :stable
     strategy :github_latest
   end
 
-  depends_on macos: :ventura
+  depends_on macos: :sequoia
 
   def install
     bin.install "handsfree-mac", "screenshot-helper"
