@@ -125,8 +125,8 @@ class MCPClient:
         print(f"[client] ← tools/list: {len(tools)} tools", flush=True)
         return tools
 
-    def call_tools_concurrently(self, calls: list) -> list:
-        """Sends every tools/call before reading any answer, so the server has them all at once."""
+    def call_tools_concurrently(self, calls: list, gap: float = 0) -> list:
+        """Sends every tools/call, `gap` seconds apart, before reading any answer, so the server has them all at once."""
         assert self.proc.stdin is not None
         ids = []
         for name, arguments in calls:
@@ -135,13 +135,15 @@ class MCPClient:
             msg = {"jsonrpc": "2.0", "id": ids[-1], "method": "tools/call",
                    "params": {"name": name, "arguments": arguments}}
             self.proc.stdin.write((json.dumps(msg) + "\n").encode("utf-8"))
-        self.proc.stdin.flush()
+            self.proc.stdin.flush()
+            time.sleep(gap)
         answers: dict = {}
         while len(answers) < len(ids):
             resp = self._read_response()
             if resp.get("id") in ids:
                 content = resp.get("result", {}).get("content", [])
                 answers[resp["id"]] = ToolResult(content[0].get("text", "") if content else "")
+        self.answer_order = [ids.index(i) for i in answers]
         return [answers[i] for i in ids]
 
     def call_tool(self, name: str, arguments: dict) -> "ToolResult":
@@ -1069,6 +1071,24 @@ def test_concurrent(client: MCPClient, pid: int) -> bool:
         # Overlapping calls share one guard: the first to end releases it while the other still types
         (f"each call engaged its own input guard (got {guards} for 2 calls)", guards == 2),
     ]
+    # A clipboard write in the middle of a paste would be what the app pastes. Too rare to hit on purpose, so
+    # check what rules it out: a write sent while another call holds the queue waits for it. The gap matters:
+    # calls sent together may enter the queue in any order
+    client.call_tools_concurrently([
+        ("handsfree_refresh_traversal", {"pid": pid, "waitFor": "JAMAIS", "waitTimeout": 2}),
+        ("handsfree_clipboard", {"action": "write", "text": "OUTRO"}),
+    ], gap=0.5)
+    checks.append(("a clipboard call waits for the one that holds the queue", client.answer_order == [0, 1]))
+    client.call_tool("handsfree_set_value_and_traverse", {"pid": pid, **_box(area), "value": ""})
+    client.call_tools_concurrently([
+        ("handsfree_type_and_traverse", {"pid": pid, "text": "COLADO", "paste": True, "activate": True}),
+        ("handsfree_clipboard", {"action": "write", "text": "OUTRO"}),
+    ])
+    time.sleep(1.5)
+    text = subprocess.run(["osascript", "-e", script], capture_output=True, text=True).stdout.strip()
+    clipboard = subprocess.run(["pbpaste"], capture_output=True, text=True).stdout
+    checks.append((f"the paste is not replaced by a clipboard write (got {text!r})", text == "COLADO"))
+    checks.append((f"the write is what stays on the clipboard (got {clipboard!r})", clipboard == "OUTRO"))
     for name, passed in checks:
         (ok if passed else fail)(name)
     return all(passed for _, passed in checks)
@@ -1087,6 +1107,52 @@ def test_bare_argv0() -> bool:
     passed = "screenshot:" in result.raw
     (ok if passed else fail)("the summary carries a screenshot path" if passed else f"no screenshot line: {result.raw[:300]}")
     return passed
+
+
+def test_paste_then_close(client: MCPClient, pid: int) -> bool:
+    """A client that closes right after a paste: the app still gets the text, the user the clipboard."""
+    section("Test: the clipboard comes back when the server closes after a paste")
+    area = _first(_elements(client, pid), "AXTextArea")
+    if not area:
+        info("Skipped: no text area in this app")
+        return True
+    client.call_tool("handsfree_set_value_and_traverse", {"pid": pid, **_box(area), "value": ""})
+    client.call_tool("handsfree_click_and_traverse", {"pid": pid, **_box(area)})
+    subprocess.run(["pbcopy"], input="ORIGINAL", text=True, check=True)
+    second = MCPClient(SERVER_BIN)
+    try:
+        second.initialize()
+        second.call_tool("handsfree_type_and_traverse",
+                         {"pid": pid, "text": "COLADO", "paste": True, "activate": True})
+    finally:
+        second.close()
+    script = 'tell application "TextEdit" to get text of front document'
+    text = subprocess.run(["osascript", "-e", script], capture_output=True, text=True).stdout.strip()
+    clipboard = subprocess.run(["pbpaste"], capture_output=True, text=True).stdout
+
+    # A call still in the queue when the client leaves must not act
+    third = MCPClient(SERVER_BIN)
+    third.initialize()
+    started = time.time()
+    for number, (name, arguments) in enumerate((
+        ("handsfree_refresh_traversal", {"pid": pid, "waitFor": "JAMAIS", "waitTimeout": 8}),
+        ("handsfree_clipboard", {"action": "write", "text": "TARDE"}),
+    )):
+        third.proc.stdin.write((json.dumps({
+            "jsonrpc": "2.0", "id": 900 + number, "method": "tools/call",
+            "params": {"name": name, "arguments": arguments}}) + "\n").encode())
+        third.proc.stdin.flush()
+        time.sleep(0.5)
+    third.close()
+    left = time.time() - started
+    queued = subprocess.run(["pbpaste"], capture_output=True, text=True).stdout
+    checks = [(f"a queued call does nothing once the client left (got {queued!r})", queued == "ORIGINAL"),
+              (f"the server does not sit out the wait ({left:.1f} s)", left < 4),
+              (f"the app got the text (got {text!r})", text == "COLADO"),
+              (f"the clipboard is back (got {clipboard!r})", clipboard == "ORIGINAL")]
+    for name, passed in checks:
+        (ok if passed else fail)(name)
+    return all(passed for _, passed in checks)
 
 
 def test_browser(client: MCPClient) -> bool:
@@ -1492,7 +1558,7 @@ def main():
     parser = argparse.ArgumentParser(description="MCP server test client")
     parser.add_argument("--test", choices=[
         "all", "tools", "open", "click", "refresh", "type", "press", "scroll", "cap", "visible",
-        "modifiers", "ax", "badmod", "badnum", "esc", "paste", "concurrent", "bare_argv0", "apps", "find", "inline", "gone", "bgkey", "menu", "clipboard", "window", "drag", "hover", "browser", "autoscroll", "electron",
+        "modifiers", "ax", "badmod", "badnum", "esc", "paste", "paste_close", "concurrent", "bare_argv0", "apps", "find", "inline", "gone", "bgkey", "menu", "clipboard", "window", "drag", "hover", "browser", "autoscroll", "electron",
     ], default="all", help="'browser' and 'autoscroll' (open Safari) and 'bare_argv0' (starts a second server) are not part of 'all'")
     parser.add_argument("--app", default="TextEdit",
                         help="App to open for tests (default: TextEdit)")
@@ -1562,7 +1628,7 @@ def main():
 
         for name, test in (
             ("modifiers", test_modifiers), ("ax", test_ax_tools), ("badmod", test_invalid_modifier), ("badnum", test_bad_numbers), ("esc", test_esc),
-            ("paste", test_paste), ("apps", test_list_apps), ("find", test_find), ("inline", test_inline_screenshot), ("gone", test_wait_for_gone), ("bgkey", test_background_key), ("menu", test_menu), ("clipboard", test_clipboard),
+            ("paste", test_paste), ("paste_close", test_paste_then_close), ("apps", test_list_apps), ("find", test_find), ("inline", test_inline_screenshot), ("gone", test_wait_for_gone), ("bgkey", test_background_key), ("menu", test_menu), ("clipboard", test_clipboard),
             ("window", test_window),
             ("drag", test_drag), ("hover", test_hover), ("concurrent", test_concurrent),
         ):

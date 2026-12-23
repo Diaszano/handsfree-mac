@@ -69,7 +69,7 @@ func waitForElement(
             last = current
             if containsElement(current, text: text) == appear { return (true, last) }
         }
-        if shouldStop() || Date() >= deadline { return (false, last) }
+        if shouldStop() || Task.isCancelled || Date() >= deadline { return (false, last) }
         try? await Task.sleep(nanoseconds: pollNanoseconds)
     }
 }

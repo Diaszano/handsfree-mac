@@ -173,7 +173,7 @@ These can be passed to any tool to override default behavior. The server compute
 
 Typing: `handsfree_type_and_traverse` and the `text` of `handsfree_click_and_traverse` paste text longer than 200 characters through the clipboard (typing costs about 30 ms per character) and restore the clipboard about a second after the call, unless something else was copied meanwhile. Pass `paste: true` or `paste: false` to force either way.
 
-Concurrency: calls that touch an app run one at a time, even when the client sends them together; a call with `waitFor` holds the next one until it ends.
+Concurrency: calls run one at a time (all but `handsfree_list_apps`), even when the client sends them together; a call with `waitFor` holds the next one until it ends.
 
 Scrolling: the diff of `handsfree_scroll_and_traverse` lists the elements with text that came on screen, with their new coordinates, or `Nothing new on screen.` (which also happens when only elements without text appeared). Clicking an off-screen element scrolls it into view first, in up to 30 steps of half a window.
 
