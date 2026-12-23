@@ -23,4 +23,10 @@ struct PointerTests {
         #expect(clampedSeconds(.nan, default: 0.5, in: 0.1...5) == 0.5)
         #expect(clampedSeconds(.infinity, default: 0.5, in: 0.1...5) == 0.5)
     }
+
+    @Test func test_settleSeconds_usesTheCallersDelayInsideLimits() {
+        #expect(settleSeconds(ActionOptions(), default: 0.6) == 0.6)
+        #expect(settleSeconds(ActionOptions(delayAfterAction: 1), default: 0.6) == 1)
+        #expect(settleSeconds(ActionOptions(delayAfterAction: 100_000)) == 10)
+    }
 }

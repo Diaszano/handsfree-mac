@@ -56,4 +56,13 @@ struct FindTests {
         #expect(findResponseText(lines: ["a", "b"], total: 5) == "found: 2 of 5\na\nb")
         #expect(findResponseText(lines: [], total: 0).contains("onlyVisible: false"))
     }
+
+    @Test func test_runFind_saysThePidIsOutOfRange() async {
+        do {
+            _ = try await runFind(arguments: ["pid": 5_000_000_000, "text": "x"])
+            Issue.record("expected an error")
+        } catch {
+            #expect("\(error)".contains("out of range"))
+        }
+    }
 }

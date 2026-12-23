@@ -32,21 +32,24 @@ func getRequiredInt(from args: [String: Value]?, key: String) throws -> Int {
 func getOptionalDouble(from args: [String: Value]?, key: String) throws -> Double? {
     guard let value = args?[key] else { return nil }  // Key not present is valid for optional
     if value.isNull { return nil }  // Explicit null is also valid
+    let number: Double
     switch value {
     case .int(let intValue):
-        return Double(intValue)
+        number = Double(intValue)
     case .double(let doubleValue):
-        return doubleValue
+        number = doubleValue
     case .string(let stringValue):
-        if let doubleValue = Double(stringValue) {
-            return doubleValue
+        guard let doubleValue = Double(stringValue) else {
+            throw MCPError.invalidParams(
+                "Invalid type for number argument: '\(key)', string \"\(stringValue)\" is not a valid number")
         }
-        throw MCPError.invalidParams(
-            "Invalid type for number argument: '\(key)', string \"\(stringValue)\" is not a valid number")
+        number = doubleValue
     default:
         throw MCPError.invalidParams(
             "Invalid type for number argument: '\(key)', expected Int, Double, or numeric String, got \(value)")
     }
+    guard isUsableNumber(number) else { throw MCPError.invalidParams("Number argument '\(key)' is out of range") }
+    return number
 }
 
 func getOptionalInt(from args: [String: Value]?, key: String) throws -> Int? {
@@ -73,6 +76,13 @@ func getOptionalInt(from args: [String: Value]?, key: String) throws -> Int? {
             "Invalid type for integer argument: '\(key)', expected Int, exact Double, or numeric String, got \(value)")
     }
     return intValue
+}
+
+/// The `pid` argument: nil when absent, an error when no process can have it.
+func getPid(from args: [String: Value]?) throws -> pid_t? {
+    guard let value = try getOptionalInt(from: args, key: "pid") else { return nil }
+    guard let pid = pid_t(exactly: value) else { throw MCPError.invalidParams("PID value \(value) is out of range.") }
+    return pid
 }
 
 /// A string argument: nil when absent or null, an error for any other type (a number would be ignored otherwise).
@@ -160,9 +170,7 @@ func runAction(_ action: PrimaryAction, options: ActionOptions) async -> ActionO
         outcome.primaryActionError = error.localizedDescription
         return outcome
     }
-    if options.delayAfterAction > 0 {
-        try? await Task.sleep(nanoseconds: UInt64(options.delayAfterAction * 1_000_000_000))
-    }
+    await settle(options)
     return outcome
 }
 
@@ -293,8 +301,7 @@ func runAXRequest(_ request: AXRequest, options: ActionOptions) async throws -> 
     }
     (outcome.traversalBefore, outcome.traversalBeforeError) = read()
     outcome.primaryActionError = performAX(request, on: target)
-    let settle = clampedSeconds(options.delayAfterAction, default: 0.2, in: 0...10)
-    try? await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
+    await settle(options)
     (outcome.traversalAfter, outcome.traversalAfterError) = read()
     return outcome
 }
@@ -1866,8 +1873,7 @@ func setupAndStartServer() async throws -> Server {
         // Reads the tree and acts on nothing: answered inline, after the queue, so it never reads mid-action
         if params.name == findTool.name {
             do {
-                let pid = try getOptionalInt(from: params.arguments, key: "pid").flatMap { pid_t(exactly: $0) }
-                let text = try await runFind(arguments: params.arguments, pid: pid)
+                let text = try await runFind(arguments: params.arguments)
                 return .init(content: [.text(text)], isError: false)
             } catch let error as MCPError {
                 throw error
@@ -1925,27 +1931,12 @@ func setupAndStartServer() async throws -> Server {
 
             // PID is required for click, type, press, refresh
             // Optional only for open (which finds it)
-            let pidOptionalInt = try getOptionalInt(from: params.arguments, key: "pid")
-
-            // Convert Int? to pid_t?
-            let pidForOptions: pid_t?
-            if let unwrappedPid = pidOptionalInt {
-                guard let convertedPid = pid_t(exactly: unwrappedPid) else {
-                    fputs(
-                        "error: handler(CallTool): PID value \(unwrappedPid) is out of range for pid_t (Int32).\n",
-                        stderr)
-                    throw MCPError.invalidParams("PID value \(unwrappedPid) is out of range.")
-                }
-                pidForOptions = convertedPid
-            } else {
-                pidForOptions = nil
-            }
+            let pidForOptions = try getPid(from: params.arguments)
             options.pidForTraversal = pidForOptions
 
             options.onlyVisibleElements =
                 try getOptionalBool(from: params.arguments, key: "onlyVisibleElements") ?? options.onlyVisibleElements
-            options.delayAfterAction =
-                try getOptionalDouble(from: params.arguments, key: "delayAfterAction") ?? options.delayAfterAction
+            options.delayAfterAction = try getOptionalDouble(from: params.arguments, key: "delayAfterAction")
 
             // nil = default policy (see shouldCaptureScreenshot); parsed before any action so a bad value fails the call
             let includeScreenshot = try getOptionalBool(from: params.arguments, key: "includeScreenshot")
@@ -2100,8 +2091,7 @@ func setupAndStartServer() async throws -> Server {
                         clickMethod = "ax-press"
                         clickNote = plan.note
                         searchTraversal = plan.before
-                        let settle = clampedSeconds(options.delayAfterAction, default: 0.2, in: 0...10)
-                        try? await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
+                        await settle(options)
                     } else {
                         clickMethod = "synthetic-click"
                         rawPoint = plan.point ?? rawPoint
@@ -2269,8 +2259,7 @@ func setupAndStartServer() async throws -> Server {
                 try await dragMouse(
                     from: drag.from, to: drag.to, duration: drag.duration,
                     shouldStop: { InputGuard.shared.wasCancelled })
-                let settle = clampedSeconds(options.delayAfterAction, default: 0.2, in: 0...10)
-                try? await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
+                await settle(options)
                 try InputGuard.shared.throwIfCancelled()
             }
 
@@ -2281,8 +2270,7 @@ func setupAndStartServer() async throws -> Server {
                 }.value
                 fputs("log: handler(CallTool): sending text to the process (content not logged)\n", stderr)
                 await typeText(text, toPid: pid)
-                let settle = clampedSeconds(options.delayAfterAction, default: 0.2, in: 0...10)
-                try? await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
+                await settle(options)
             }
 
             if let key = pidKey, let pid = pidForOptions {
@@ -2292,8 +2280,7 @@ func setupAndStartServer() async throws -> Server {
                 }.value
                 fputs("log: handler(CallTool): sending a key to the process\n", stderr)
                 await pressKey(code: key.code, flags: key.flags, toPid: pid)
-                let settle = clampedSeconds(options.delayAfterAction, default: 0.2, in: 0...10)
-                try? await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
+                await settle(options)
             }
 
             // Composed mode clears hasDiff, but app-switch detection still applies to every input action

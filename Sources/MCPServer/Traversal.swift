@@ -180,8 +180,11 @@ struct ElementAttributes {
         role = string(0) ?? "AXUnknown"
         roleDescription = string(1)
         textParts = [string(2), string(3), string(4), string(5), string(6)]
-        position = geometry(7, .cgPoint, CGPoint.zero)
+        position = geometry(7, .cgPoint, CGPoint.zero).flatMap {
+            isUsableNumber($0.x) && isUsableNumber($0.y) ? $0 : nil
+        }
         size = geometry(8, .cgSize, CGSize.zero)
+            .flatMap { isUsableNumber($0.width) && isUsableNumber($0.height) ? $0 : nil }
         state = stateTokens(
             role: role, enabled: bool(9), focused: bool(10), selected: bool(11), expanded: bool(12),
             value: (values[2] as? NSNumber)?.doubleValue)

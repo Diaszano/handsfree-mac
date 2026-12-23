@@ -1241,6 +1241,23 @@ def test_browser(client: MCPClient) -> bool:
     return all(passed for _, passed in checks)
 
 
+def test_bad_numbers(client: MCPClient, pid: int) -> bool:
+    """Numbers no screen or process can have are errors: converting them used to end the server."""
+    section("Test: out-of-range numbers do not end the server")
+    checks = []
+    for name, args in (
+        ("handsfree_press_ax_and_traverse", {"pid": pid, "x": 1e300, "y": 1}),
+        ("handsfree_hover_and_traverse", {"pid": pid, "x": "inf", "y": 1}),
+    ):
+        checks.append((f"{name} answers an error", "out of range" in client.call_tool(name, args).raw))
+    client.send("tools/call", {"name": "handsfree_find", "arguments": {"pid": 5_000_000_000, "text": "x"}})
+    after = client.call_tool("handsfree_refresh_traversal", {"pid": pid, "delayAfterAction": 0})
+    checks.append(("the server still answers", after.status == "success"))
+    for name, passed in checks:
+        (ok if passed else fail)(name)
+    return all(passed for _, passed in checks)
+
+
 def test_autoscroll(client: MCPClient) -> bool:
     """A click that has to scroll lands on the target, not on a twin with the same text nor on a neighbour of an
     icon without text. By coordinates, which go through the mouse wheel. Opens Safari."""
@@ -1435,7 +1452,7 @@ def main():
     parser = argparse.ArgumentParser(description="MCP server test client")
     parser.add_argument("--test", choices=[
         "all", "tools", "open", "click", "refresh", "type", "press", "scroll", "cap", "visible",
-        "modifiers", "ax", "badmod", "paste", "concurrent", "bare_argv0", "apps", "find", "inline", "gone", "bgkey", "menu", "clipboard", "window", "drag", "hover", "browser", "autoscroll", "electron",
+        "modifiers", "ax", "badmod", "badnum", "paste", "concurrent", "bare_argv0", "apps", "find", "inline", "gone", "bgkey", "menu", "clipboard", "window", "drag", "hover", "browser", "autoscroll", "electron",
     ], default="all", help="'browser' and 'autoscroll' (open Safari) and 'bare_argv0' (starts a second server) are not part of 'all'")
     parser.add_argument("--app", default="TextEdit",
                         help="App to open for tests (default: TextEdit)")
@@ -1504,7 +1521,7 @@ def main():
                 results.append(("type", test_type(client, pid)))
 
         for name, test in (
-            ("modifiers", test_modifiers), ("ax", test_ax_tools), ("badmod", test_invalid_modifier),
+            ("modifiers", test_modifiers), ("ax", test_ax_tools), ("badmod", test_invalid_modifier), ("badnum", test_bad_numbers),
             ("paste", test_paste), ("apps", test_list_apps), ("find", test_find), ("inline", test_inline_screenshot), ("gone", test_wait_for_gone), ("bgkey", test_background_key), ("menu", test_menu), ("clipboard", test_clipboard),
             ("window", test_window),
             ("drag", test_drag), ("hover", test_hover), ("concurrent", test_concurrent),
