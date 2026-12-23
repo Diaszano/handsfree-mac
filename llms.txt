@@ -36,7 +36,7 @@ Clicks an element, optionally types text and/or presses a key, all in one call. 
 - `doubleClick` (boolean, optional): Perform a double-click
 - `rightClick` (boolean, optional): Perform a right-click (context menu)
 - `text` (string, optional): Text to type after clicking. Combines click+type into one call
-- `paste` (boolean, optional): true pastes `text` through the clipboard, false always types. Default: paste above 200 characters
+- `paste` (boolean, optional): true pastes `text` through the clipboard, false always types (at most 800 characters with the app in front). Default: paste above 200 characters
 - `pressKey` (string, optional): Key to press after clicking and typing (e.g. "Return", "Tab"). Combines click+type+press into one call
 - `pressKeyModifiers` (array of strings, optional): Modifier keys for pressKey (e.g. ["Command", "Shift"])
 
@@ -46,7 +46,7 @@ Types text into the focused field of the target application. Typed text on one l
 
 - `pid` (number, required): Process ID of the target application
 - `text` (string, required): Text to type
-- `paste` (boolean, optional): true pastes `text` through the clipboard, false always types. Default: paste above 200 characters
+- `paste` (boolean, optional): true pastes `text` through the clipboard, false always types (at most 800 characters with the app in front). Default: paste above 200 characters
 - `activate` (boolean, optional): true brings the app to the front before typing. Use when `method: pid-event` changed nothing; a minimized window takes no text by process
 - `pressKey` (string, optional): Key to press after typing (e.g. "Return")
 - `pressKeyModifiers` (array of strings, optional): Modifier keys for pressKey

@@ -2538,7 +2538,7 @@ func setupAndStartServer() async throws -> Server {
             // Cleanup is shared by all exit paths through defer.
             return .init(
                 content: [
-                    .text("Cancelled: user pressed Esc to abort '\(params.name)'.")
+                    .text(cancelMessage(tool: params.name, reason: InputGuard.shared.cancelReason ?? .escPressed))
                 ], isError: true)
         } catch let error as MCPError {
             fputs(

@@ -2,9 +2,25 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-/// Error thrown when the user presses Esc to cancel automation.
+/// Error thrown when a call must stop: `InputGuard.cancelReason` says why.
 struct InputGuardCancelled: Error, LocalizedError {
-    var errorDescription: String? { "User pressed Esc — automation cancelled" }
+    var errorDescription: String? { "Automation cancelled" }
+}
+
+enum CancelReason {
+    case escPressed
+    /// The watchdog gave the input back to the user while the call was still running.
+    case timedOut
+}
+
+/// What a stopped call answers.
+func cancelMessage(tool: String, reason: CancelReason) -> String {
+    switch reason {
+    case .escPressed: return "Cancelled: user pressed Esc to abort '\(tool)'."
+    case .timedOut:
+        return
+            "Stopped: '\(tool)' ran past the 30 s input limit. Part of the action may have been done: read the app before retrying."
+    }
 }
 
 /// Blocks user keyboard/mouse input during MCP automation and shows a floating overlay.
@@ -15,7 +31,8 @@ struct InputGuardCancelled: Error, LocalizedError {
 ///   // … perform automation …
 ///   InputGuard.shared.disengage()
 ///
-/// The guard automatically disengages after `watchdogTimeout` seconds to prevent lockout.
+/// The guard automatically disengages after `watchdogTimeout` seconds to prevent lockout, and stops the call: what
+/// it still posted would mix with what the user types.
 final class InputGuard: @unchecked Sendable {
     static let shared = InputGuard()
 
@@ -33,22 +50,29 @@ final class InputGuard: @unchecked Sendable {
     private var _engaged = false
     /// Counts engagements, so work started for one (tap thread, watchdog) can tell it has been superseded.
     private var generation = 0
-    private var _cancelled = false
+    private var _cancelReason: CancelReason?
 
-    /// Whether the user pressed Esc to cancel the current automation.
-    /// Reset to false each time `engage()` is called.
-    var wasCancelled: Bool {
+    /// Why the current automation must stop, nil while it may go on.
+    /// Reset each time `engage()` is called.
+    var cancelReason: CancelReason? {
         lock.lock()
         defer { lock.unlock() }
-        return _cancelled
+        return _cancelReason
     }
 
-    /// Throws if the user cancelled via Esc. Call this between automation steps.
+    var wasCancelled: Bool { cancelReason != nil }
+
+    /// Throws if the automation must stop. Call this between automation steps.
     func throwIfCancelled() throws {
-        let cancelled = wasCancelled
-        if cancelled {
-            throw InputGuardCancelled()
-        }
+        if wasCancelled { throw InputGuardCancelled() }
+    }
+
+    /// The reason that stands after `new` arrives from the engagement `startedFor`: the first one wins, and one
+    /// from an engagement that is over changes nothing.
+    static func reasonAfter(
+        _ current: CancelReason?, new: CancelReason, engaged: Bool, generation: Int, startedFor: Int
+    ) -> CancelReason? {
+        current ?? (tapStillWanted(engaged: engaged, generation: generation, startedFor: startedFor) ? new : nil)
     }
 
     // MARK: - Overlay
@@ -70,7 +94,7 @@ final class InputGuard: @unchecked Sendable {
             return
         }
         _engaged = true
-        _cancelled = false
+        _cancelReason = nil
         generation += 1
         let startedFor = generation
         lock.unlock()
@@ -133,8 +157,6 @@ final class InputGuard: @unchecked Sendable {
         sourcePID == Int64(ownPID)
     }
 
-    /// The tap is served by its own thread: posting input blocks the main thread (usleep between posted events), and a
-    /// tap waiting on a blocked run loop is disabled by the system and cannot see Esc until the action ends.
     /// True while the engagement that started a tap thread or watchdog is still the current one.
     static func tapStillWanted(engaged: Bool, generation: Int, startedFor: Int) -> Bool {
         engaged && generation == startedFor
@@ -146,6 +168,8 @@ final class InputGuard: @unchecked Sendable {
         return eventTap
     }
 
+    /// The tap is served by its own thread: posting input blocks the main thread (usleep between posted events), and a
+    /// tap waiting on a blocked run loop is disabled by the system and cannot see Esc until the action ends.
     private func createEventTap(startedFor: Int) {
         let ready = DispatchSemaphore(value: 0)
         let thread = Thread { [self] in
@@ -211,9 +235,16 @@ final class InputGuard: @unchecked Sendable {
         let timer = DispatchSource.makeTimerSource(queue: .global())
         timer.schedule(deadline: .now() + watchdogTimeout)
         timer.setEventHandler { [weak self] in
-            fputs(
-                "warning: InputGuard: watchdog fired after \(self?.watchdogTimeout ?? 0)s — auto-disengaging\n", stderr)
-            self?.disengage()
+            guard let self else { return }
+            lock.lock()
+            let wasRunning = _cancelReason == nil
+            _cancelReason = Self.reasonAfter(
+                _cancelReason, new: .timedOut, engaged: _engaged, generation: generation, startedFor: startedFor)
+            let stops = wasRunning && _cancelReason != nil
+            lock.unlock()
+            guard stops else { return }
+            fputs("warning: InputGuard: watchdog fired after \(watchdogTimeout)s — auto-disengaging\n", stderr)
+            disengage()
         }
         timer.resume()
         lock.lock()
@@ -320,7 +351,7 @@ final class InputGuard: @unchecked Sendable {
     fileprivate func handleEscPressed() {
         fputs("log: InputGuard: Esc pressed — user cancelled\n", stderr)
         lock.lock()
-        _cancelled = true
+        _cancelReason = .escPressed
         lock.unlock()
         disengage()
     }

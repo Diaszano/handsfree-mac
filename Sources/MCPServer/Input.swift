@@ -30,6 +30,15 @@ private func post(_ event: CGEvent?, _ what: String) throws {
     usleep(15_000)  // apps drop events that arrive back to back
 }
 
+/// Posts a down/up pair per key, looking at `shouldStop` before each pair: never inside one, which would leave the
+/// key held.
+func postKeys(_ events: [CGEvent], shouldStop: () -> Bool, post: (CGEvent) throws -> Void) throws {
+    for (index, event) in events.enumerated() {
+        if index.isMultiple(of: 2), shouldStop() { throw InputGuardCancelled() }
+        try post(event)
+    }
+}
+
 /// Posts the action to the HID stream, as hardware would: the pointer moves and the app in front gets it.
 @MainActor
 func runInput(_ action: InputAction) throws {
@@ -60,7 +69,9 @@ func runInput(_ action: InputAction) throws {
         event?.location = point
         try post(event, "scroll")
     case .type(let text):
-        for event in typingEvents(for: text, source: source) { try post(event, "key") }
+        try postKeys(
+            typingEvents(for: text, source: source), shouldStop: { InputGuard.shared.wasCancelled },
+            post: { try post($0, "key") })
     case .press(let keyName, let flags):
         guard let code = keyCode(named: keyName) else { throw InputError(message: "Unknown key name: \(keyName)") }
         for down in [true, false] {
