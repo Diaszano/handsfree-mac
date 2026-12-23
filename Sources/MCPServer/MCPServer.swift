@@ -376,78 +376,29 @@ func parseFlags(from value: Value?) throws -> CGEventFlags {
     return flags
 }
 
-// --- Enriched Data Structures (adds in_viewport metadata) ---
-
-// snake_case names are the JSON wire format.
-// swift-format-ignore: AlwaysUseLowerCamelCase
-// swiftlint:disable identifier_name
-struct EnrichedElementData: Codable {
-    var role: String
-    var text: String?
-    var x: Double?
-    var y: Double?
-    var width: Double?
-    var height: Double?
-    var in_viewport: Bool?
-    var state: [String] = []
-    /// The element's id in `ElementStore`: what a tool takes as `ref`.
-    var id: String?
-}
-// swiftlint:enable identifier_name
-
-// snake_case names are the JSON wire format.
-// swift-format-ignore: AlwaysUseLowerCamelCase
-// swiftlint:disable identifier_name
-struct EnrichedResponseData: Codable {
-    let app_name: String
-    var elements: [EnrichedElementData]
-    var stats: Statistics
-    let processing_time_seconds: String
-}
-// swiftlint:enable identifier_name
-
-// snake_case names are the JSON wire format.
-// swift-format-ignore: AlwaysUseLowerCamelCase
-// swiftlint:disable identifier_name
-/// Diff element: role, text, viewport status, and coordinates for spatial targeting
-struct DiffElementData: Codable {
-    var role: String
-    var text: String?
-    var in_viewport: Bool?
-    var x: Double?
-    var y: Double?
-    var width: Double?
-    var height: Double?
-    var state: [String] = []
-    var id: String?
-}
-// swiftlint:enable identifier_name
-
-struct DiffAttributeChange: Codable {
+struct DiffAttributeChange {
     let attributeName: String
-    let addedText: String?
-    let removedText: String?
     let oldValue: String?
     let newValue: String?
 }
 
-struct DiffModifiedElement: Codable {
-    let before: DiffElementData
-    let after: DiffElementData
+struct DiffModifiedElement {
+    let before: ElementData
+    let after: ElementData
     let changes: [DiffAttributeChange]
 }
 
-struct EnrichedTraversalDiff: Codable {
-    let added: [DiffElementData]
-    let removed: [DiffElementData]
+struct EnrichedTraversalDiff {
+    let added: [ElementData]
+    let removed: [ElementData]
     let modified: [DiffModifiedElement]
 }
 
 /// Simplified response: returns either a full traversal (open/refresh) or a diff (click/type/press)
-struct ToolResponse: Codable {
+struct ToolResponse {
     var openResult: AppOpenerResult?
     var traversalPid: pid_t?
-    var traversal: EnrichedResponseData?  // for open/refresh: full current state
+    var traversal: ResponseData?  // for open/refresh: full current state
     var diff: EnrichedTraversalDiff?  // for click/type/press: what changed
     var primaryActionError: String?
     var traversalError: String?
@@ -455,7 +406,7 @@ struct ToolResponse: Codable {
     // Cross-app handoff: populated when a different app became frontmost after the action
     var appSwitchPid: pid_t?
     var appSwitchAppName: String?
-    var appSwitchTraversal: EnrichedResponseData?
+    var appSwitchTraversal: ResponseData?
 
     // Sheet/dialog detection
     var sheetDetected: Bool?
@@ -733,39 +684,22 @@ func captureWindowScreenshot(
     return nil
 }
 
-/// Enrich a ResponseData with in_viewport metadata for each element
+/// Whether the element's corner is inside one of `windows`; nil when it has no position or there is no window.
+func isInViewport(_ element: ElementData, windows: [CGRect]) -> Bool? {
+    guard let x = element.x, let y = element.y, !windows.isEmpty else { return nil }
+    return isPointInAnyWindow(CGPoint(x: x, y: y), windows: windows)
+}
+
+/// The read with `in_viewport` filled for each element: by all the windows, or by `windowBounds` without them.
 func enrichResponseData(_ response: ResponseData, windowBounds: CGRect?, allWindowBounds: [CGRect] = [])
-    -> EnrichedResponseData
+    -> ResponseData
 {
-    // Use all window bounds if available; fall back to single windowBounds
-    let boundsToCheck: [CGRect]
-    if !allWindowBounds.isEmpty {
-        boundsToCheck = allWindowBounds
-    } else if let bounds = windowBounds {
-        boundsToCheck = [bounds]
-    } else {
-        boundsToCheck = []
+    let windows = allWindowBounds.isEmpty ? [windowBounds].compactMap { $0 } : allWindowBounds
+    var enriched = response
+    for index in enriched.elements.indices {
+        enriched.elements[index].in_viewport = isInViewport(enriched.elements[index], windows: windows)
     }
-    let enrichedElements = response.elements.map { element -> EnrichedElementData in
-        let inViewport: Bool?
-        if let x = element.x, let y = element.y, !boundsToCheck.isEmpty {
-            inViewport = isPointInAnyWindow(CGPoint(x: x, y: y), windows: boundsToCheck)
-        } else {
-            inViewport = nil
-        }
-        return EnrichedElementData(
-            role: element.role, text: element.text,
-            x: element.x, y: element.y,
-            width: element.width, height: element.height,
-            in_viewport: inViewport, state: element.state, id: element.id
-        )
-    }
-    return EnrichedResponseData(
-        app_name: response.app_name,
-        elements: enrichedElements,
-        stats: response.stats,
-        processing_time_seconds: response.processing_time_seconds
-    )
+    return enriched
 }
 
 /// Grid cell of `value` for cells of `size` points, clamped so odd coordinates cannot overflow Int.
@@ -964,21 +898,18 @@ func diffTraversals(before: ResponseData, after: ResponseData) -> TraversalChang
     return changes
 }
 
-/// Build a ToolResponse from an ActionResult.
-/// For actions with diff: returns only the diff (enriched with in_viewport on added elements).
-/// For open/refresh: returns the full traversal (enriched with in_viewport).
 /// Elements inside one of the app's windows, plus menus: the menu bar and open menus sit outside every window
 /// but are clickable. Elements without a frame cannot be placed and are dropped. An app with no windows
 /// (the Dock, menu bar extras) gives nothing to judge by, so its dump is returned whole.
-func onScreenOnly<T: VisibleElement>(_ elements: [T]) -> [T] {
+func onScreenOnly(_ elements: [ElementData]) -> [ElementData] {
     guard elements.contains(where: { $0.in_viewport != nil }) else { return elements }
     return elements.filter { $0.in_viewport == true || $0.role.hasPrefix("AXMenu") }
 }
 
 /// What a scroll brought on screen: elements visible after it that were not visible before. Matched by role,
 /// text and size as a multiset, because a scroll moves every element and a positional diff reports them all.
-func newlyVisible(before: [EnrichedElementData], after: [EnrichedElementData]) -> [EnrichedElementData] {
-    func key(_ element: EnrichedElementData) -> String? {
+func newlyVisible(before: [ElementData], after: [ElementData]) -> [ElementData] {
+    func key(_ element: ElementData) -> String? {
         guard element.in_viewport == true, let text = element.text, !text.isEmpty else { return nil }
         return "\(element.role)|\(text)|\(Int(element.width ?? 0))|\(Int(element.height ?? 0))"
     }
@@ -994,6 +925,9 @@ func newlyVisible(before: [EnrichedElementData], after: [EnrichedElementData]) -
     }
 }
 
+/// Build a ToolResponse from an ActionOutcome.
+/// For actions with diff: returns only the diff (enriched with in_viewport on added elements).
+/// For open/refresh: returns the full traversal (enriched with in_viewport).
 func buildToolResponse(
     _ result: ActionOutcome, hasDiff: Bool, onlyVisible: Bool = false, scrollDiff: Bool = false
 ) -> ToolResponse {
@@ -1036,11 +970,6 @@ func buildToolResponse(
         let after = enrichResponseData(afterTraversal, windowBounds: windowBounds, allWindowBounds: allWindowBounds)
         let added = newlyVisible(before: before.elements, after: after.elements)
             .filter { !isScrollBarNoise($0.role) }
-            .map {
-                DiffElementData(
-                    role: $0.role, text: $0.text, in_viewport: $0.in_viewport, x: $0.x, y: $0.y, width: $0.width,
-                    height: $0.height, state: $0.state, id: $0.id)
-            }
         response.diff = EnrichedTraversalDiff(added: added, removed: [], modified: [])
     } else if hasDiff, let beforeTraversal = result.traversalBefore, let afterTraversal = result.traversalAfter {
         let rawDiff = diffTraversals(before: beforeTraversal, after: afterTraversal)
@@ -1051,29 +980,20 @@ func buildToolResponse(
         // Filter noise, strip coordinates, add in_viewport, resolve text
         let filteredAdded = rawDiff.added
             .filter { !isScrollBarNoise($0.role) }
-            .map { element -> DiffElementData in
-                let inViewport: Bool?
-                if let x = element.x, let y = element.y, !allWindowBounds.isEmpty {
-                    inViewport = isPointInAnyWindow(CGPoint(x: x, y: y), windows: allWindowBounds)
-                } else {
-                    inViewport = nil
-                }
-                let text = afterText.text(for: element)
-                return DiffElementData(
-                    role: element.role, text: text, in_viewport: inViewport,
-                    x: element.x, y: element.y, width: element.width, height: element.height, state: element.state,
-                    id: element.id)
+            .map { element -> ElementData in
+                var resolved = element
+                resolved.text = afterText.text(for: element)
+                resolved.in_viewport = isInViewport(element, windows: allWindowBounds)
+                return resolved
             }
             .filter { !isStructuralNoise($0.role, text: $0.text) }
 
         let filteredRemoved = rawDiff.removed
             .filter { !isScrollBarNoise($0.role) }
-            .map { element -> DiffElementData in
-                let text = beforeText.text(for: element)
-                return DiffElementData(
-                    role: element.role, text: text, in_viewport: nil,
-                    x: element.x, y: element.y, width: element.width, height: element.height, state: element.state,
-                    id: element.id)
+            .map { element -> ElementData in
+                var resolved = element
+                resolved.text = beforeText.text(for: element)
+                return resolved
             }
             .filter { !isStructuralNoise($0.role, text: $0.text) }
 
@@ -1086,45 +1006,28 @@ func buildToolResponse(
             if mod.before.text != mod.after.text {
                 diffChanges.append(
                     DiffAttributeChange(
-                        attributeName: "text", addedText: nil, removedText: nil,
-                        oldValue: mod.before.text, newValue: mod.after.text))
+                        attributeName: "text", oldValue: mod.before.text, newValue: mod.after.text))
             }
             if mod.before.state != mod.after.state {
                 diffChanges.append(
                     DiffAttributeChange(
-                        attributeName: "state", addedText: nil, removedText: nil,
-                        oldValue: mod.before.state.joined(separator: " "),
+                        attributeName: "state", oldValue: mod.before.state.joined(separator: " "),
                         newValue: mod.after.state.joined(separator: " ")))
             }
             if movedBeyond(5, mod.before, mod.after) {
                 diffChanges.append(
                     DiffAttributeChange(
-                        attributeName: "frame", addedText: nil, removedText: nil,
-                        oldValue: frameText(mod.before), newValue: frameText(mod.after)))
+                        attributeName: "frame", oldValue: frameText(mod.before), newValue: frameText(mod.after)))
             }
-
-            let beforeVP: Bool?
-            if let x = mod.before.x, let y = mod.before.y, !allWindowBounds.isEmpty {
-                beforeVP = isPointInAnyWindow(CGPoint(x: x, y: y), windows: allWindowBounds)
-            } else {
-                beforeVP = nil
-            }
-
-            let afterVP: Bool?
-            if let x = mod.after.x, let y = mod.after.y, !allWindowBounds.isEmpty {
-                afterVP = isPointInAnyWindow(CGPoint(x: x, y: y), windows: allWindowBounds)
-            } else {
-                afterVP = nil
-            }
-
-            let beforeElementText = beforeText.text(for: mod.before)
-            let afterElementText = afterText.text(for: mod.after)
 
             filteredModified.append(
                 DiffModifiedElement(
-                    before: DiffElementData(role: mod.before.role, text: beforeElementText, in_viewport: beforeVP),
-                    after: DiffElementData(
-                        role: mod.after.role, text: afterElementText, in_viewport: afterVP, id: mod.after.id),
+                    before: ElementData(
+                        role: mod.before.role, text: beforeText.text(for: mod.before),
+                        in_viewport: isInViewport(mod.before, windows: allWindowBounds)),
+                    after: ElementData(
+                        role: mod.after.role, text: afterText.text(for: mod.after),
+                        in_viewport: isInViewport(mod.after, windows: allWindowBounds), id: mod.after.id),
                     changes: diffChanges
                 ))
         }
@@ -1187,7 +1090,7 @@ func mergeComposedResults(primary: ActionOutcome, additional: [ActionOutcome], f
 
 /// Elements whose text contains `search` (case-insensitive), with a frame and an optional role prefix,
 /// ordered on-screen first, then exact text matches.
-func rankElementMatches(_ elements: [EnrichedElementData], search: String, role: String?) -> [EnrichedElementData] {
+func rankElementMatches(_ elements: [ElementData], search: String, role: String?) -> [ElementData] {
     let searchLower = search.lowercased()
     let roleLower = role?.lowercased()
     let matches = elements.filter { elem in
@@ -1200,7 +1103,7 @@ func rankElementMatches(_ elements: [EnrichedElementData], search: String, role:
         return (searchLower.isEmpty || text.lowercased().contains(searchLower))
             && (roleLower == nil || elem.role.lowercased().hasPrefix(roleLower!))
     }
-    func score(_ e: EnrichedElementData) -> Int {
+    func score(_ e: ElementData) -> Int {
         // on-screen outranks exact text: a hidden exact match must not beat a visible partial one
         (e.in_viewport == true ? 2 : 0) + (e.text?.lowercased() == searchLower ? 1 : 0)
     }
@@ -1423,8 +1326,8 @@ func buildCompactSummary(
         for mod in diff.modified {
             // A move ("frame") is in the dump with its new coordinates; the summary lists what changed meaning
             for change in mod.changes where change.attributeName != "frame" {
-                let oldVal = truncate(change.oldValue ?? change.removedText ?? "", maxLen: 60)
-                let newVal = truncate(change.newValue ?? change.addedText ?? "", maxLen: 60)
+                let oldVal = truncate(change.oldValue ?? "", maxLen: 60)
+                let newVal = truncate(change.newValue ?? "", maxLen: 60)
                 guard !oldVal.isEmpty || !newVal.isEmpty else { continue }
                 let isState = change.attributeName == "state"
                 ranked.append(
@@ -1500,25 +1403,6 @@ func truncate(_ s: String, maxLen: Int) -> String {
     return flat.count > maxLen ? String(flat.prefix(maxLen)) + "..." : flat
 }
 
-// snake_case names are the JSON wire format.
-// swift-format-ignore: AlwaysUseLowerCamelCase
-// swiftlint:disable identifier_name
-/// Protocol for element types that can be displayed in visible elements section
-protocol VisibleElement {
-    var role: String { get }
-    var text: String? { get }
-    var in_viewport: Bool? { get }
-    var x: Double? { get }
-    var y: Double? { get }
-    var width: Double? { get }
-    var height: Double? { get }
-    var state: [String] { get }
-    var id: String? { get }
-}
-// swiftlint:enable identifier_name
-extension EnrichedElementData: VisibleElement {}
-extension DiffElementData: VisibleElement {}
-
 /// Interactive role prefixes worth showing inline in the compact summary
 private let interactiveRolePrefixes: [String] = [
     "AXButton", "AXLink", "AXTextField", "AXTextArea", "AXCheckBox",
@@ -1537,8 +1421,8 @@ private func isStaticTextRole(_ role: String) -> Bool {
 }
 
 /// Build a visible_elements section from a list of elements
-func buildVisibleElementsSection<T: VisibleElement>(
-    elements: [T], label: String, interactiveCap: Int = 30, textCap: Int = 10
+func buildVisibleElementsSection(
+    elements: [ElementData], label: String, interactiveCap: Int = 30, textCap: Int = 10
 ) -> [String] {
     var interactive: [String] = []
     var staticText: [String] = []
@@ -1579,7 +1463,7 @@ func buildVisibleElementsSection<T: VisibleElement>(
 // --- Flat Text Response File Builder ---
 
 /// Format a single element as a grep-friendly text line
-func formatElementLine(_ el: VisibleElement, prefix: String = " ") -> String {
+func formatElementLine(_ el: ElementData, prefix: String = " ") -> String {
     var parts: [String] = []
     parts.append("[\(el.role)]")
     if let text = el.text, !text.isEmpty {
@@ -1641,8 +1525,8 @@ func buildFlatTextResponse(_ toolResponse: ToolResponse) -> String {
         for mod in diff.modified {
             var changeParts: [String] = []
             for change in mod.changes {
-                let old = truncate(change.oldValue ?? change.removedText ?? "", maxLen: 80)
-                let new = truncate(change.newValue ?? change.addedText ?? "", maxLen: 80)
+                let old = truncate(change.oldValue ?? "", maxLen: 80)
+                let new = truncate(change.newValue ?? "", maxLen: 80)
                 changeParts.append("\(change.attributeName): '\(old)' -> '\(new)'")
             }
             lines.append(

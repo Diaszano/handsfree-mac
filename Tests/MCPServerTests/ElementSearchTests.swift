@@ -3,8 +3,8 @@ import Testing
 @testable import handsfree_mac
 
 struct ElementSearchTests {
-    private func el(_ role: String, _ text: String, visible: Bool = true) -> EnrichedElementData {
-        EnrichedElementData(role: role, text: text, x: 10, y: 10, width: 10, height: 10, in_viewport: visible)
+    private func el(_ role: String, _ text: String, visible: Bool = true) -> ElementData {
+        ElementData(role: role, text: text, x: 10, y: 10, width: 10, height: 10, in_viewport: visible)
     }
 
     @Test func test_rank_prefersExactOverSubstring() {

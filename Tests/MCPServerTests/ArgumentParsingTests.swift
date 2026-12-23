@@ -76,7 +76,7 @@ struct ArgumentParsingTests {
     }
 
     @Test func test_formatElementLine_keepsMultilineTextOnOneLine() {
-        let element = EnrichedElementData(
+        let element = ElementData(
             role: "AXTextArea", text: "one\ntwo", x: 1, y: 2, width: 3, height: 4, in_viewport: true)
         #expect(formatElementLine(element) == #" [AXTextArea] "one\ntwo" x:1 y:2 w:3 h:4 visible"#)
     }

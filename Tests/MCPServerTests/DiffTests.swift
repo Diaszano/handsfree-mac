@@ -50,8 +50,8 @@ struct DiffTests {
     }
 
     @Test func test_newlyVisible_ignoresElementsThatOnlyMoved() {
-        func el(_ text: String, y: Double, visible: Bool) -> EnrichedElementData {
-            EnrichedElementData(role: "AXButton", text: text, x: 10, y: y, width: 75, height: 19, in_viewport: visible)
+        func el(_ text: String, y: Double, visible: Bool) -> ElementData {
+            ElementData(role: "AXButton", text: text, x: 10, y: y, width: 75, height: 19, in_viewport: visible)
         }
         let before = [
             el("LINHA-001", y: 100, visible: true), el("LINHA-002", y: 140, visible: true),
@@ -66,19 +66,19 @@ struct DiffTests {
 
     @Test func test_newlyVisible_emptyWhenNothingMoved() {
         let same = [
-            EnrichedElementData(role: "AXButton", text: "fim", x: 1, y: 1, width: 5, height: 5, in_viewport: true)
+            ElementData(role: "AXButton", text: "fim", x: 1, y: 1, width: 5, height: 5, in_viewport: true)
         ]
         #expect(newlyVisible(before: same, after: same).isEmpty)
     }
 
     @Test func test_newlyVisible_countsDuplicatesAsMultiset() {
-        let one = EnrichedElementData(
+        let one = ElementData(
             role: "AXButton", text: "Comprar", x: 1, y: 1, width: 5, height: 5, in_viewport: true)
         #expect(newlyVisible(before: [one], after: [one, one, one]).count == 2)
     }
 
     private func el(_ id: String?, _ text: String, x: Double = 0, state: [String] = []) -> ElementData {
-        ElementData(role: "AXCheckBox", text: text, x: x, y: 0, width: 100, height: 20, id: id, state: state)
+        ElementData(role: "AXCheckBox", text: text, x: x, y: 0, width: 100, height: 20, state: state, id: id)
     }
 
     @Test func test_diff_stateChangeIsModified() {
@@ -140,7 +140,7 @@ struct DiffTests {
     @Test func test_diff_stateChangeWithoutAFrameIsNoise() {
         // Items of closed menus are enabled and disabled as focus moves: hundreds of lines nobody can act on
         func item(_ state: [String]) -> ElementData {
-            ElementData(role: "AXMenuItem", text: "Copy", id: "e1", state: state)
+            ElementData(role: "AXMenuItem", text: "Copy", state: state, id: "e1")
         }
         let d = diffTraversals(before: response([item([])]), after: response([item(["disabled"])]))
         #expect(d.modified.isEmpty && d.added.isEmpty && d.removed.isEmpty)

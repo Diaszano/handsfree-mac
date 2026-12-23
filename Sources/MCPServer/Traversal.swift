@@ -111,26 +111,27 @@ final class ElementStore {
 // snake_case names are the dump's historical field names.
 // swift-format-ignore: AlwaysUseLowerCamelCase
 // swiftlint:disable identifier_name
-struct ElementData: Codable, Hashable, Sendable {
+struct ElementData: Hashable, Sendable {
     var role: String
     var text: String?
     var x: Double?
     var y: Double?
     var width: Double?
     var height: Double?
-    /// Key of the element in `ElementStore`, e.g. "e42".
-    var id: String?
+    /// Whether the element is inside a window of the app. Nil in a raw read: `enrichResponseData` fills it.
+    var in_viewport: Bool?
     /// See `stateTokens`.
     var state: [String] = []
+    /// Key of the element in `ElementStore`, e.g. "e42": what a tool takes as `ref`.
+    var id: String?
 }
 
-struct Statistics: Codable, Sendable {
-    var count = 0
+struct Statistics: Sendable {
     var truncated = false
 }
 
 // swift-format-ignore: AlwaysUseLowerCamelCase
-struct ResponseData: Codable, Sendable {
+struct ResponseData: Sendable {
     let app_name: String
     var elements: [ElementData]
     var stats: Statistics
@@ -412,7 +413,6 @@ private func readAppTree(pid: pid_t, onlyVisibleElements: Bool) throws -> Respon
     let ids = ElementStore.shared.assign(pid: pid, elements: sorted.map(\.element))
     var elements = sorted.map(\.data)
     for index in elements.indices { elements[index].id = ids[index] }
-    statistics.count = elements.count
 
     let seconds = String(format: "%.2f", Date().timeIntervalSince(start))
     // One line per read: the live tests count reads from it
