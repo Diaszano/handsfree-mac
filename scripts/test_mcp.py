@@ -1241,6 +1241,53 @@ def test_browser(client: MCPClient) -> bool:
     return all(passed for _, passed in checks)
 
 
+def test_autoscroll(client: MCPClient) -> bool:
+    """A click that has to scroll lands on the target, not on a twin with the same text nor on a neighbour of an
+    icon without text. By coordinates, which go through the mouse wheel. Opens Safari."""
+    section("Test: auto-scroll clicks the right one of many (Safari)")
+    fixture = os.path.join(PROJECT_ROOT, "scripts", "fixtures", "duplicates.html")
+    subprocess.run(["open", "-a", "Safari", fixture], check=True)
+    time.sleep(2)
+    pid = client.call_tool("handsfree_open_application_and_traverse", {"identifier": "Safari"}).pid
+
+    def osa(script: str) -> str:
+        return subprocess.run(["osascript", "-e", f'tell application "Safari" to {script}'],
+                              capture_output=True, text=True).stdout.strip()
+
+    checks = []
+
+    def click_row(kind: str, number: int, expected: str):
+        """Clicks the button `kind` of row `number`, counted from the top of the page."""
+        found = []
+        for _ in range(5):  # the web content is briefly missing from the tree right after a page update
+            found = [e for e in _elements(client, pid)
+                     if e["role"].startswith("AXButton") and e["text"].startswith(kind) and "width" in e]
+            if len(found) == 60:
+                break
+            time.sleep(0.4)
+        found.sort(key=lambda e: e["y"])
+        if len(found) != 60:
+            checks.append((f"{kind} {number}: 60 buttons in the tree (got {len(found)})", False))
+            return
+        client.call_tool("handsfree_click_and_traverse", {"pid": pid, **_box(found[number - 1])})
+        time.sleep(0.5)
+        title = osa("get name of front document")
+        checks.append((f"click on {kind} of row {number} (title {title!r})", title == expected))
+
+    def reload():
+        osa(f'set URL of front document to "file://{fixture}"')
+        time.sleep(2)
+
+    reload()
+    click_row("EXCLUIR", 40, "EXCLUIU-040")
+    reload()
+    click_row("ICONE-", 40, "ICONE-040")
+    click_row("EXCLUIR", 2, "EXCLUIU-002")
+    for name, passed in checks:
+        (ok if passed else fail)(name)
+    return all(passed for _, passed in checks)
+
+
 def test_element_cap(client: MCPClient) -> bool:
     """Test that the 5000 element cap works by opening Finder (which has many elements)."""
     section("Test: element cap (5000 limit)")
@@ -1388,8 +1435,8 @@ def main():
     parser = argparse.ArgumentParser(description="MCP server test client")
     parser.add_argument("--test", choices=[
         "all", "tools", "open", "click", "refresh", "type", "press", "scroll", "cap", "visible",
-        "modifiers", "ax", "badmod", "paste", "concurrent", "bare_argv0", "apps", "find", "inline", "gone", "bgkey", "menu", "clipboard", "window", "drag", "hover", "browser", "electron",
-    ], default="all", help="'browser' (opens Safari) and 'bare_argv0' (starts a second server) are not part of 'all'")
+        "modifiers", "ax", "badmod", "paste", "concurrent", "bare_argv0", "apps", "find", "inline", "gone", "bgkey", "menu", "clipboard", "window", "drag", "hover", "browser", "autoscroll", "electron",
+    ], default="all", help="'browser' and 'autoscroll' (open Safari) and 'bare_argv0' (starts a second server) are not part of 'all'")
     parser.add_argument("--app", default="TextEdit",
                         help="App to open for tests (default: TextEdit)")
     parser.add_argument("--search", default=None,
@@ -1473,6 +1520,9 @@ def main():
 
         if args.test == "browser":
             results.append(("browser", test_browser(client)))
+
+        if args.test == "autoscroll":
+            results.append(("autoscroll", test_autoscroll(client)))
 
         if args.test == "bare_argv0":
             results.append(("bare_argv0", test_bare_argv0()))
