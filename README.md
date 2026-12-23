@@ -22,6 +22,16 @@ brew install diaszano/tap/handsfree-mac
 
 Then point your MCP client at `handsfree-mac` (on `PATH`, or `$(brew --prefix)/bin/handsfree-mac`).
 
+### mise
+
+```bash
+mise use -g github:Diaszano/handsfree-mac
+```
+
+[mise](https://mise.jdx.dev) downloads the universal binaries from the GitHub release (macOS 15+). Update with `mise upgrade github:Diaszano/handsfree-mac`.
+
+An MCP client opened from the Dock, such as Claude Desktop, may not have mise on its `PATH`. Give it the full path instead: `~/.local/share/mise/shims/handsfree-mac`, with `~` written out as your home folder.
+
 ### From source
 
 Requires macOS 15+ and Xcode.

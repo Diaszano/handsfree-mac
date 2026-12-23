@@ -82,6 +82,7 @@ jobs:
             echo "tarball=$TARBALL"
           } >> "$GITHUB_OUTPUT"
 
+      # mise installs from these assets too (github:Diaszano/handsfree-mac): keep both binaries in the one tarball
       - name: Upload release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -222,6 +222,14 @@ The server uses three macOS system APIs:
 brew install diaszano/tap/handsfree-mac
 ```
 
+### Via mise
+
+```bash
+mise use -g github:Diaszano/handsfree-mac
+```
+
+A client opened from the Dock may need the full path: `~/.local/share/mise/shims/handsfree-mac`, with `~` written out.
+
 ### From source
 
 ```bash
