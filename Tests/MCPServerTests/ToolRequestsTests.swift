@@ -233,11 +233,11 @@ struct ScrollByRefTests {
         func args(_ count: Int, _ extra: [String: Value]) -> [String: Value] {
             ["text": .string(String(repeating: "a", count: count))].merging(extra) { a, _ in a }
         }
-        #expect(throws: MCPError.self) { try planType(args(801, ["paste": false, "activate": true]), pid: 42) }
-        #expect(try planType(args(800, ["paste": false, "activate": true]), pid: 42).textEntry != nil)
-        #expect(try planType(args(801, ["paste": false]), pid: 42).pidText != nil)
-        #expect(try planType(args(801, ["activate": true]), pid: 42).textEntry != nil)
-        #expect(throws: MCPError.self) { try parseClick(args(801, ["paste": false, "ref": "e1"])) }
-        #expect(try parseClick(args(801, ["ref": "e1"])).text != nil)
+        #expect(throws: MCPError.self) { try planType(args(601, ["paste": false, "activate": true]), pid: 42) }
+        #expect(try planType(args(600, ["paste": false, "activate": true]), pid: 42).textEntry != nil)
+        #expect(try planType(args(601, ["paste": false]), pid: 42).pidText != nil)
+        #expect(try planType(args(601, ["activate": true]), pid: 42).textEntry != nil)
+        #expect(throws: MCPError.self) { try parseClick(args(601, ["paste": false, "ref": "e1"])) }
+        #expect(try parseClick(args(601, ["ref": "e1"])).text != nil)
     }
 }

@@ -1933,6 +1933,7 @@ func setupAndStartServer() async throws -> Server {
                     guard
                         let adjusted = try await scrollIntoViewIfNeeded(pid: pid, point: point, ref: resolvedClick.ref)
                     else {
+                        try InputGuard.shared.throwIfCancelled()  // an Esc on the last step is not a failed scroll
                         throw MCPError.internalError(
                             "Could not scroll the target at (\(Int(point.x)),\(Int(point.y))) into view, nothing was clicked. Scroll with handsfree_scroll_and_traverse, then click with fresh coordinates."
                         )
@@ -2222,6 +2223,7 @@ struct MCPServer {
             await finishPendingPaste()
 
         } catch {
+            await finishPendingPaste()  // a broken connection must not cost the user their clipboard
             fputs("error: main: server setup or run failed: \(error)\n", stderr)
             if let mcpError = error as? MCPError {
                 fputs("error: main: MCPError details: \(mcpError.localizedDescription)\n", stderr)

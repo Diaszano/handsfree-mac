@@ -116,7 +116,7 @@ func resolveClick(_ click: ClickArguments, pid: pid_t, options: ActionOptions) a
 private func findClickTarget(
     search: String, role: String?, requireUnique: Bool, pid: pid_t, options: ActionOptions
 ) async throws -> (id: String?, center: CGPoint, read: ResponseData) {
-    fputs("log: click_and_traverse: searching for element '\(search)' (role: \(role ?? "any"))\n", stderr)
+    fputs("log: click_and_traverse: searching for an element (role: \(role ?? "any"), text not logged)\n", stderr)
     let read = try await Task { @MainActor in
         try traverseApp(pid: pid, onlyVisibleElements: options.onlyVisibleElements)
     }.value
@@ -139,7 +139,7 @@ private func findClickTarget(
     }
     let center = CGPoint(x: match.x! + match.width! / 2, y: match.y! + match.height! / 2)
     fputs(
-        "log: click_and_traverse: found \(matches.count) match(es) for '\(search)'. Clicking '\(match.text ?? "")' [\(match.role)] at center (\(center.x),\(center.y))\n",
+        "log: click_and_traverse: found \(matches.count) match(es). Clicking [\(match.role)] at center (\(center.x),\(center.y))\n",
         stderr)
     return (match.id, center, read)
 }

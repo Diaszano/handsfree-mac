@@ -416,6 +416,10 @@ def test_click(client: MCPClient, pid: int, search: Optional[str] = None) -> boo
         if extra > 0:
             fail(f"Click by element ran {extra} redundant pre-action traversal(s)")
             return False
+        # The client prints its own requests elsewhere: these lines are the server's
+        if any("click_and_traverse:" in line and search in line for line in client._stderr_lines):
+            fail("The server logged the text it searched for")
+            return False
         if "No diff" in result.summary:
             fail(f"Click by element lost its diff: {result.summary}")
             return False
@@ -1325,7 +1329,7 @@ def test_esc(client: MCPClient, pid: int) -> bool:
     esc.start()
     started = time.time()
     result = client.call_tool("handsfree_type_and_traverse",
-                              {"pid": pid, "text": "a" * 700, "paste": False, "activate": True})
+                              {"pid": pid, "text": "a" * 600, "paste": False, "activate": True})
     took = time.time() - started
     esc.join()
 
@@ -1337,8 +1341,8 @@ def test_esc(client: MCPClient, pid: int) -> bool:
     time.sleep(1)
     checks = [
         ("the answer says it was cancelled", "Cancelled: user pressed Esc" in result.raw),
-        (f"it came right after Esc, not after 700 characters ({took:.1f} s)", took < 12),
-        (f"part of the text was typed ({count})", 0 < count < 700),
+        (f"it came right after Esc, not after 600 characters ({took:.1f} s)", took < 12),
+        (f"part of the text was typed ({count})", 0 < count < 600),
         ("nothing more arrives afterwards", typed() == count),
     ]
     client.call_tool("handsfree_set_value_and_traverse", {"pid": pid, **_box(area), "value": ""})

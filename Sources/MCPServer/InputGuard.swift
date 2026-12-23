@@ -153,10 +153,14 @@ final class InputGuard: @unchecked Sendable {
             stderr)
     }
 
-    /// Stop blocking user input and hide the overlay.
-    func disengage() {
+    /// Stop blocking user input and hide the overlay. With `startedFor`, only if that engagement is still the current
+    /// one: a timer or an Esc that arrives late must not end the next call's.
+    func disengage(startedFor: Int? = nil) {
         lock.lock()
-        guard _engaged else {
+        guard
+            Self.tapStillWanted(
+                engaged: _engaged, generation: generation, startedFor: startedFor ?? generation)
+        else {
             lock.unlock()
             return
         }
@@ -277,7 +281,7 @@ final class InputGuard: @unchecked Sendable {
             lock.unlock()
             guard stops else { return }
             fputs("warning: InputGuard: watchdog fired after \(watchdogTimeout)s — auto-disengaging\n", stderr)
-            disengage()
+            disengage(startedFor: startedFor)
         }
         timer.resume()
         lock.lock()
@@ -382,11 +386,17 @@ final class InputGuard: @unchecked Sendable {
     // MARK: - Esc handling
 
     fileprivate func handleEscPressed() {
-        fputs("log: InputGuard: Esc pressed — user cancelled\n", stderr)
         lock.lock()
+        // Runs on the tap's own thread: a tap that is no longer the current one belongs to a call that ended
+        guard let loop = tapRunLoop, loop === CFRunLoopGetCurrent() else {
+            lock.unlock()
+            return
+        }
         _cancelReason = .escPressed
+        let startedFor = generation
         lock.unlock()
-        disengage()
+        fputs("log: InputGuard: Esc pressed — user cancelled\n", stderr)
+        disengage(startedFor: startedFor)
     }
 
     /// Re-enable the tap if macOS auto-disabled it.
