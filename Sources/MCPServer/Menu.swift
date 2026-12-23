@@ -103,13 +103,8 @@ enum MenuResult: Sendable {
     case listed(entries: [MenuEntry], titles: [String])
 }
 
-private func menuAttribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
-    var value: CFTypeRef?
-    return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
-}
-
 private func menuChildren(_ element: AXUIElement) -> [AXUIElement] {
-    menuAttribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+    axAttribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
 }
 
 /// The children to walk through. An app that stops answering mid-walk is an error at the first timeout, not
@@ -123,11 +118,11 @@ private func menuLevel(_ element: AXUIElement, pid: pid_t) throws -> [AXUIElemen
 }
 
 private func menuTitle(_ element: AXUIElement) -> String {
-    menuAttribute(element, kAXTitleAttribute) as? String ?? ""
+    axAttribute(element, kAXTitleAttribute) as? String ?? ""
 }
 
 private func menuEnabled(_ element: AXUIElement) -> Bool {
-    menuAttribute(element, kAXEnabledAttribute) as? Bool ?? true
+    axAttribute(element, kAXEnabledAttribute) as? Bool ?? true
 }
 
 /// The AXMenu under a menu bar item or a menu item that opens a submenu.
@@ -138,10 +133,10 @@ private func submenu(of item: AXUIElement) -> AXUIElement? {
 private func menuEntry(_ item: AXUIElement) -> MenuEntry {
     MenuEntry(
         title: menuTitle(item), enabled: menuEnabled(item), hasSubmenu: submenu(of: item) != nil,
-        checked: !((menuAttribute(item, kAXMenuItemMarkCharAttribute) as? String) ?? "").isEmpty,
+        checked: !((axAttribute(item, kAXMenuItemMarkCharAttribute) as? String) ?? "").isEmpty,
         shortcut: menuShortcut(
-            char: menuAttribute(item, kAXMenuItemCmdCharAttribute) as? String,
-            modifiers: menuAttribute(item, kAXMenuItemCmdModifiersAttribute) as? Int))
+            char: axAttribute(item, kAXMenuItemCmdCharAttribute) as? String,
+            modifiers: axAttribute(item, kAXMenuItemCmdModifiersAttribute) as? Int))
 }
 
 enum MenuWalk<Node> {
@@ -291,22 +286,14 @@ func runMenuRequest(
     case .list(let items): return (outcome, .listed(entries: items.map(menuEntry), titles: titles))
     case .item(let found): item = found
     }
-    func read() -> (ResponseData?, String?) {
-        do {
-            return (try traverseApp(pid: pid, onlyVisibleElements: options.onlyVisibleElements), nil)
-        } catch {
-            return (nil, error.localizedDescription)
-        }
-    }
-    (outcome.traversalBefore, outcome.traversalBeforeError) = read()
+    (outcome.traversalBefore, outcome.traversalBeforeError) = readTree(pid: pid, options: options)
     // The user's Esc may have come during the wait or the read: after it, nothing is pressed
     if isCancelled() { throw InputGuardCancelled() }
     // As a click does: an ambiguous answer counts as pressed, with a caution, because the diff tells
     guard let note = try? clickAfterPress(axPress(item), ref: "", pid: pid) else {
         throw MenuError.notAccepted(path: titles)
     }
-    let settle = clampedSeconds(options.delayAfterAction, default: 0.2, in: 0...10)
-    try? await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
-    (outcome.traversalAfter, outcome.traversalAfterError) = read()
+    await settle(options)
+    (outcome.traversalAfter, outcome.traversalAfterError) = readTree(pid: pid, options: options)
     return (outcome, .pressed(note: note, titles: titles))
 }

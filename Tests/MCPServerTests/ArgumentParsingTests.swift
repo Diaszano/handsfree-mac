@@ -23,6 +23,23 @@ struct ArgumentParsingTests {
         #expect(optionalPoint(from: ["x": 12.7]) == (x: 12, y: 0))
     }
 
+    // Converting such a number to Int ends the process
+    @Test(arguments: ["inf", "-inf", "nan", "1e300", 1e300, 2e9] as [Value])
+    func test_getOptionalDouble_rejectsUnusableNumbers(value: Value) {
+        #expect(throws: MCPError.self) { try getOptionalDouble(from: ["x": value], key: "x") }
+        #expect(optionalPoint(from: ["x": value, "y": 5]) == (x: 0, y: 5))
+    }
+
+    @Test func test_getOptionalDouble_acceptsScreensOnTheLeft() throws {
+        #expect(try getOptionalDouble(from: ["x": -3840], key: "x") == -3840)
+    }
+
+    @Test func test_getPid_tellsAbsentFromOutOfRange() throws {
+        #expect(try getPid(from: [:]) == nil)
+        #expect(try getPid(from: ["pid": 42]) == 42)
+        #expect(throws: MCPError.self) { try getPid(from: ["pid": 5_000_000_000]) }
+    }
+
     @Test func test_getOptionalString_absentNullAndString() throws {
         #expect(try getOptionalString(from: [:], key: "k") == nil)
         #expect(try getOptionalString(from: ["k": .null], key: "k") == nil)
@@ -59,7 +76,7 @@ struct ArgumentParsingTests {
     }
 
     @Test func test_formatElementLine_keepsMultilineTextOnOneLine() {
-        let element = EnrichedElementData(
+        let element = ElementData(
             role: "AXTextArea", text: "one\ntwo", x: 1, y: 2, width: 3, height: 4, in_viewport: true)
         #expect(formatElementLine(element) == #" [AXTextArea] "one\ntwo" x:1 y:2 w:3 h:4 visible"#)
     }

@@ -111,26 +111,27 @@ final class ElementStore {
 // snake_case names are the dump's historical field names.
 // swift-format-ignore: AlwaysUseLowerCamelCase
 // swiftlint:disable identifier_name
-struct ElementData: Codable, Hashable, Sendable {
+struct ElementData: Hashable, Sendable {
     var role: String
     var text: String?
     var x: Double?
     var y: Double?
     var width: Double?
     var height: Double?
-    /// Key of the element in `ElementStore`, e.g. "e42".
-    var id: String?
+    /// Whether the element is inside a window of the app. Nil in a raw read: `enrichResponseData` fills it.
+    var in_viewport: Bool?
     /// See `stateTokens`.
     var state: [String] = []
+    /// Key of the element in `ElementStore`, e.g. "e42": what a tool takes as `ref`.
+    var id: String?
 }
 
-struct Statistics: Codable, Sendable {
-    var count = 0
+struct Statistics: Sendable {
     var truncated = false
 }
 
 // swift-format-ignore: AlwaysUseLowerCamelCase
-struct ResponseData: Codable, Sendable {
+struct ResponseData: Sendable {
     let app_name: String
     var elements: [ElementData]
     var stats: Statistics
@@ -180,8 +181,11 @@ struct ElementAttributes {
         role = string(0) ?? "AXUnknown"
         roleDescription = string(1)
         textParts = [string(2), string(3), string(4), string(5), string(6)]
-        position = geometry(7, .cgPoint, CGPoint.zero)
+        position = geometry(7, .cgPoint, CGPoint.zero).flatMap {
+            isUsableNumber($0.x) && isUsableNumber($0.y) ? $0 : nil
+        }
         size = geometry(8, .cgSize, CGSize.zero)
+            .flatMap { isUsableNumber($0.width) && isUsableNumber($0.height) ? $0 : nil }
         state = stateTokens(
             role: role, enabled: bool(9), focused: bool(10), selected: bool(11), expanded: bool(12),
             value: (values[2] as? NSNumber)?.doubleValue)
@@ -299,12 +303,22 @@ final class PreparedApps: @unchecked Sendable {
 func enableManualAccessibility(pid: pid_t) -> Bool? {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 5.0)
-    let name = "AXManualAccessibility" as CFString
+    let name = "AXManualAccessibility"
     var settable: DarwinBoolean = false
-    guard AXUIElementIsAttributeSettable(app, name, &settable) == .success, settable.boolValue else { return false }
-    var current: CFTypeRef?
-    if AXUIElementCopyAttributeValue(app, name, &current) == .success, (current as? Bool) == true { return false }
-    return AXUIElementSetAttributeValue(app, name, kCFBooleanTrue) == .success ? true : nil
+    guard AXUIElementIsAttributeSettable(app, name as CFString, &settable) == .success, settable.boolValue
+    else { return false }
+    if axAttribute(app, name) as? Bool == true { return false }
+    return AXUIElementSetAttributeValue(app, name as CFString, kCFBooleanTrue) == .success ? true : nil
+}
+
+/// The app's tree, or the text of the error that kept it from being read.
+@MainActor
+func readTree(pid: pid_t, options: ActionOptions) -> (ResponseData?, String?) {
+    do {
+        return (try traverseApp(pid: pid, onlyVisibleElements: options.onlyVisibleElements), nil)
+    } catch {
+        return (nil, error.localizedDescription)
+    }
 }
 
 @MainActor
@@ -332,11 +346,6 @@ private func readAppTree(pid: pid_t, onlyVisibleElements: Bool) throws -> Respon
     var collected: [(data: ElementData, element: AXUIElement)] = []
     var queue: [(element: AXUIElement, depth: Int)] = [(appElement, 0)]
     var readIndex = 0
-
-    func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
-        var value: CFTypeRef?
-        return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
-    }
 
     while readIndex < queue.count {
         if collected.count >= maxElements || visited.count >= maxElements
@@ -373,13 +382,10 @@ private func readAppTree(pid: pid_t, onlyVisibleElements: Bool) throws -> Respon
 
         if depth == 0 {
             // Only the app itself has these; windows go first so every window is reached before any depth
-            for window in attribute(element, kAXWindowsAttribute) as? [AXUIElement] ?? [] {
+            for window in axAttribute(element, kAXWindowsAttribute) as? [AXUIElement] ?? [] {
                 queue.append((window, depth + 1))
             }
-            if let main = attribute(element, kAXMainWindowAttribute), CFGetTypeID(main) == AXUIElementGetTypeID() {
-                // swiftlint:disable:next force_cast
-                queue.append((main as! AXUIElement, depth + 1))
-            }
+            if let main = axElement(element, kAXMainWindowAttribute) { queue.append((main, depth + 1)) }
         }
         // Ranged, so a container with thousands of children cannot stall the read
         var childCount: CFIndex = 0
@@ -407,7 +413,6 @@ private func readAppTree(pid: pid_t, onlyVisibleElements: Bool) throws -> Respon
     let ids = ElementStore.shared.assign(pid: pid, elements: sorted.map(\.element))
     var elements = sorted.map(\.data)
     for index in elements.indices { elements[index].id = ids[index] }
-    statistics.count = elements.count
 
     let seconds = String(format: "%.2f", Date().timeIntervalSince(start))
     // One line per read: the live tests count reads from it

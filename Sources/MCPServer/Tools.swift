@@ -126,7 +126,7 @@ let clickTool = Tool(
                     "text": property("string", "Optional. Text to type after the click."),
                     "paste": property(
                         "boolean",
-                        "Optional. true pastes the text through the clipboard, false always types. Default: paste above 200 characters."
+                        "Optional. true pastes the text through the clipboard, false always types (at most 600 characters with the app in front). Default: paste above 200 characters."
                     ),
                     "pressKey": property(
                         "string", "Optional. Key to press after the click and `text`, e.g. Return, Tab, Escape."),
@@ -147,7 +147,7 @@ let typeTool = Tool(
                 "text": property("string", "Text to type."),
                 "paste": property(
                     "boolean",
-                    "Optional. true pastes the text through the clipboard, false always types. Default: paste above 200 characters."
+                    "Optional. true pastes the text through the clipboard, false always types (at most 600 characters with the app in front). Default: paste above 200 characters."
                 ),
                 "activate": property(
                     "boolean",

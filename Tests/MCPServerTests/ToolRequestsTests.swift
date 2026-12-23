@@ -227,4 +227,17 @@ struct ScrollByRefTests {
         #expect(message(["x": 1, "y": 1]).contains("'deltaY'"))
         #expect(message(["ref": ""]).contains("'x'"), "an empty ref is no ref")
     }
+
+    // Typing it would outlast the input guard and stop half-way
+    @MainActor @Test func test_longTextWithoutPaste_isRefusedOnlyInTheFrontApp() throws {
+        func args(_ count: Int, _ extra: [String: Value]) -> [String: Value] {
+            ["text": .string(String(repeating: "a", count: count))].merging(extra) { a, _ in a }
+        }
+        #expect(throws: MCPError.self) { try planType(args(601, ["paste": false, "activate": true]), pid: 42) }
+        #expect(try planType(args(600, ["paste": false, "activate": true]), pid: 42).textEntry != nil)
+        #expect(try planType(args(601, ["paste": false]), pid: 42).pidText != nil)
+        #expect(try planType(args(601, ["activate": true]), pid: 42).textEntry != nil)
+        #expect(throws: MCPError.self) { try parseClick(args(601, ["paste": false, "ref": "e1"])) }
+        #expect(try parseClick(args(601, ["ref": "e1"])).text != nil)
+    }
 }

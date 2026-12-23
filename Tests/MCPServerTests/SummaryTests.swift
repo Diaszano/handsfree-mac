@@ -27,8 +27,8 @@ struct SummaryTests {
         var response = ToolResponse()
         response.diff = EnrichedTraversalDiff(
             added: [
-                DiffElementData(
-                    role: "AXButton", text: "OK", in_viewport: true, x: 1, y: 2, width: 3, height: 4)
+                ElementData(
+                    role: "AXButton", text: "OK", x: 1, y: 2, width: 3, height: 4, in_viewport: true)
             ],
             removed: [], modified: [])
         let params = CallTool.Parameters(name: "handsfree_click_and_traverse", arguments: nil)
@@ -54,8 +54,8 @@ struct SummaryTests {
         let old = String(repeating: "a", count: 500)
         let new = String(repeating: "b", count: 500)
         var response = ToolResponse()
-        let before = DiffElementData(role: "AXTextArea", text: old)
-        let after = DiffElementData(role: "AXTextArea", text: new)
+        let before = ElementData(role: "AXTextArea", text: old)
+        let after = ElementData(role: "AXTextArea", text: new)
         response.diff = EnrichedTraversalDiff(
             added: [], removed: [],
             modified: [
@@ -63,7 +63,7 @@ struct SummaryTests {
                     before: before, after: after,
                     changes: [
                         DiffAttributeChange(
-                            attributeName: "text", addedText: nil, removedText: nil, oldValue: old, newValue: new)
+                            attributeName: "text", oldValue: old, newValue: new)
                     ])
             ])
         let flat = buildFlatTextResponse(response)
@@ -74,7 +74,7 @@ struct SummaryTests {
     @Test func test_summary_hasElementCountWithoutHintOrSize() {
         var response = ToolResponse()
         let added = (1...3).map {
-            DiffElementData(role: "AXButton", text: "b\($0)", in_viewport: true, x: 1, y: 2, width: 3, height: 4)
+            ElementData(role: "AXButton", text: "b\($0)", x: 1, y: 2, width: 3, height: 4, in_viewport: true)
         }
         response.diff = EnrichedTraversalDiff(added: added, removed: [], modified: [])
         let params = CallTool.Parameters(name: "handsfree_click_and_traverse", arguments: nil)
@@ -87,7 +87,7 @@ struct SummaryTests {
     }
 
     @Test func test_formatElementLine_stateAfterVisible() {
-        let e = EnrichedElementData(
+        let e = ElementData(
             role: "AXCheckBox", text: "Wi-Fi", x: 1, y: 2, width: 3, height: 4, in_viewport: true,
             state: ["disabled", "checked"])
         #expect(formatElementLine(e) == #" [AXCheckBox] "Wi-Fi" x:1 y:2 w:3 h:4 visible disabled checked"#)
@@ -232,22 +232,22 @@ struct SummaryTests {
 
     @Test func test_summary_onScreenChangesComeBeforeOffScreenOnes() {
         // Activating an app renames a dozen items of closed menus; the checkbox that was ticked must still show
-        let item = DiffElementData(role: "AXMenuItem", text: "Undo")
+        let item = ElementData(role: "AXMenuItem", text: "Undo")
         let noise = (1...6).map { n in
             DiffModifiedElement(
                 before: item, after: item,
                 changes: [
                     DiffAttributeChange(
-                        attributeName: "text", addedText: nil, removedText: nil, oldValue: "Undo \(n)",
+                        attributeName: "text", oldValue: "Undo \(n)",
                         newValue: "Redo \(n)")
                 ])
         }
-        let box = DiffElementData(role: "AXCheckBox", text: "Wi-Fi", in_viewport: true)
+        let box = ElementData(role: "AXCheckBox", text: "Wi-Fi", in_viewport: true)
         let ticked = DiffModifiedElement(
             before: box, after: box,
             changes: [
                 DiffAttributeChange(
-                    attributeName: "state", addedText: nil, removedText: nil, oldValue: "unchecked",
+                    attributeName: "state", oldValue: "unchecked",
                     newValue: "checked")
             ])
         var response = ToolResponse()
@@ -264,14 +264,14 @@ struct SummaryTests {
     }
 
     @Test func test_formatElementLine_idIsLast() {
-        let e = EnrichedElementData(
+        let e = ElementData(
             role: "AXCheckBox", text: "Wi-Fi", x: 1, y: 2, width: 3, height: 4, in_viewport: true, state: ["checked"],
             id: "e7")
         #expect(formatElementLine(e) == #" [AXCheckBox] "Wi-Fi" x:1 y:2 w:3 h:4 visible checked #e7"#)
     }
 
     @Test func test_visibleElements_idIsLast() {
-        let e = EnrichedElementData(
+        let e = ElementData(
             role: "AXCheckBox", text: "Wi-Fi", x: 1, y: 2, width: 3, height: 4, in_viewport: true, state: ["checked"],
             id: "e7")
         let lines = buildVisibleElementsSection(elements: [e], label: "visible_elements")
@@ -279,13 +279,13 @@ struct SummaryTests {
     }
 
     @Test func test_formatElementLine_noStateIsUnchanged() {
-        let e = EnrichedElementData(role: "AXButton", text: "Open", x: 1, y: 2, width: 3, height: 4, in_viewport: true)
+        let e = ElementData(role: "AXButton", text: "Open", x: 1, y: 2, width: 3, height: 4, in_viewport: true)
         #expect(formatElementLine(e) == #" [AXButton] "Open" x:1 y:2 w:3 h:4 visible"#)
     }
 
     private func stateChangeResponse() -> ToolResponse {
         var response = ToolResponse()
-        let box = DiffElementData(role: "AXCheckBox", text: "Wi-Fi")
+        let box = ElementData(role: "AXCheckBox", text: "Wi-Fi")
         response.diff = EnrichedTraversalDiff(
             added: [], removed: [],
             modified: [
@@ -293,7 +293,7 @@ struct SummaryTests {
                     before: box, after: box,
                     changes: [
                         DiffAttributeChange(
-                            attributeName: "state", addedText: nil, removedText: nil, oldValue: "unchecked",
+                            attributeName: "state", oldValue: "unchecked",
                             newValue: "checked")
                     ])
             ])
@@ -322,7 +322,7 @@ struct SummaryTests {
                 before: state.before, after: state.after,
                 changes: [
                     DiffAttributeChange(
-                        attributeName: "text", addedText: nil, removedText: nil, oldValue: "old\(n)",
+                        attributeName: "text", oldValue: "old\(n)",
                         newValue: "new\(n)")
                 ])
         }
@@ -335,7 +335,7 @@ struct SummaryTests {
     }
 
     @Test func test_visibleElements_showState() {
-        let box = EnrichedElementData(
+        let box = ElementData(
             role: "AXCheckBox", text: "Wi-Fi", x: 1, y: 2, width: 3, height: 4, in_viewport: true, state: ["checked"])
         #expect(
             buildVisibleElementsSection(elements: [box], label: "visible_elements")

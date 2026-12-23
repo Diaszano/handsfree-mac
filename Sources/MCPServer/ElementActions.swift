@@ -105,20 +105,28 @@ func takesOverInput(isRefresh: Bool, accessibilityOnly: Bool, pressed: Bool, cha
     !isRefresh && !accessibilityOnly && !(pressed && !chained)
 }
 
-func axParent(_ element: AXUIElement) -> AXUIElement? {
+/// The attribute's value, nil when the app has none or does not answer.
+func axAttribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
     var value: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(element, kAXParentAttribute as CFString, &value) == .success, let value,
-        CFGetTypeID(value) == AXUIElementGetTypeID()
-    else { return nil }
+    return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+}
+
+/// An attribute that names another element. Checked, because an app may answer with anything.
+func axElement(_ element: AXUIElement, _ name: String) -> AXUIElement? {
+    guard let value = axAttribute(element, name), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
     // swiftlint:disable:next force_cast
     return (value as! AXUIElement)
 }
 
-func acceptsPress(_ element: AXUIElement) -> Bool {
+func axParent(_ element: AXUIElement) -> AXUIElement? { axElement(element, kAXParentAttribute) }
+
+func accepts(_ element: AXUIElement, action: String) -> Bool {
     var names: CFArray?
     guard AXUIElementCopyActionNames(element, &names) == .success else { return false }
-    return (names as? [String] ?? []).contains(kAXPressAction as String)
+    return (names as? [String] ?? []).contains(action)
 }
+
+func acceptsPress(_ element: AXUIElement) -> Bool { accepts(element, action: kAXPressAction) }
 
 func isSettable(_ element: AXUIElement, _ attribute: String) -> Bool {
     var settable: DarwinBoolean = false
@@ -129,16 +137,14 @@ func isSettable(_ element: AXUIElement, _ attribute: String) -> Bool {
 /// frame, unless `allowEmpty`: a search by point only needs it not to contain the point.
 func currentFrame(_ element: AXUIElement, allowEmpty: Bool = false) -> CGRect? {
     func value<T>(_ attribute: String, _ type: AXValueType, _ initial: T) -> T? {
-        var ref: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &ref) == .success, let ref,
-            CFGetTypeID(ref) == AXValueGetTypeID()
-        else { return nil }
+        guard let ref = axAttribute(element, attribute), CFGetTypeID(ref) == AXValueGetTypeID() else { return nil }
         var result = initial
         // swiftlint:disable:next force_cast
         return AXValueGetValue(ref as! AXValue, type, &result) ? result : nil
     }
     guard let origin = value(kAXPositionAttribute, .cgPoint, CGPoint.zero),
-        let size = value(kAXSizeAttribute, .cgSize, CGSize.zero), allowEmpty || (size.width > 0 && size.height > 0)
+        let size = value(kAXSizeAttribute, .cgSize, CGSize.zero), allowEmpty || (size.width > 0 && size.height > 0),
+        [origin.x, origin.y, size.width, size.height].allSatisfy({ isUsableNumber($0) })
     else { return nil }
     return CGRect(origin: origin, size: size)
 }
@@ -151,11 +157,7 @@ func axPress(_ element: AXUIElement) -> PressOutcome {
 /// Safari offers it on page content; AppKit apps such as TextEdit and Finder do not.
 let scrollToVisibleAction = "AXScrollToVisible"
 
-func acceptsScrollToVisible(_ element: AXUIElement) -> Bool {
-    var names: CFArray?
-    guard AXUIElementCopyActionNames(element, &names) == .success else { return false }
-    return (names as? [String] ?? []).contains(scrollToVisibleAction)
-}
+func acceptsScrollToVisible(_ element: AXUIElement) -> Bool { accepts(element, action: scrollToVisibleAction) }
 
 func axScrollToVisible(_ element: AXUIElement) -> AXError {
     AXUIElementPerformAction(element, scrollToVisibleAction as CFString)

@@ -22,6 +22,16 @@ brew install diaszano/tap/handsfree-mac
 
 Then point your MCP client at `handsfree-mac` (on `PATH`, or `$(brew --prefix)/bin/handsfree-mac`).
 
+### mise
+
+```bash
+mise use -g github:Diaszano/handsfree-mac
+```
+
+[mise](https://mise.jdx.dev) downloads the universal binaries from the GitHub release (macOS 15+). Update with `mise upgrade github:Diaszano/handsfree-mac`.
+
+An MCP client opened from the Dock, such as Claude Desktop, may not have mise on its `PATH`. Give it the full path instead: `~/.local/share/mise/shims/handsfree-mac`, with `~` written out as your home folder.
+
 ### From source
 
 Requires macOS 15+ and Xcode.
@@ -125,7 +135,7 @@ Every tool returns a compact summary with the path to a text dump of the accessi
 | `handsfree_open_application_and_traverse` | Opens or activates an app (`identifier`: name as displayed, bundle ID or path) and traverses its accessibility tree. |
 | `handsfree_list_apps` | Lists running apps with their PIDs and windows (title and frame), without activating anything. Takes no parameters. |
 | `handsfree_click_and_traverse` | Clicks the element named by `ref` (id from the dump), found by `element` text (optional `role`), or at `x`/`y` (+ optional `width`/`height` to click the center). By `ref` or `element` it presses through accessibility when it can; `synthetic: true` forces the mouse. Can also `doubleClick`, `rightClick`, type `text` and press `pressKey` (+ `pressKeyModifiers`) in the same call. |
-| `handsfree_type_and_traverse` | Types `text` into the focused field, optionally followed by `pressKey`. Text longer than 200 characters is pasted through the clipboard, which is restored about a second later; `paste: true`/`false` forces either way. Typed text on one line, with no `pressKey`, goes to the app's process without bringing the app to the front (`method: pid-event`); `activate: true` types the old way, with the app in front. |
+| `handsfree_type_and_traverse` | Types `text` into the focused field, optionally followed by `pressKey`. Text longer than 200 characters is pasted through the clipboard, which is restored about a second later; `paste: true`/`false` forces either way (typing takes at most 600 characters with the app in front). Typed text on one line, with no `pressKey`, goes to the app's process without bringing the app to the front (`method: pid-event`); `activate: true` types the old way, with the app in front. |
 | `handsfree_press_key_and_traverse` | Presses `keyName` with optional `modifierFlags` (`Shift`, `Control`, `Option`, `Command`, `Function`, ...). With `background: true` the key is posted to the app's process without bringing it to the front (`method: pid-event`); few apps take it (Chrome does; TextEdit, Safari and System Settings ignore shortcuts, though plain keys arrive), so if nothing changed, repeat without it. |
 | `handsfree_scroll_and_traverse` | Scrolls at `x`/`y` by `deltaY` (and optional `deltaX`) lines, or, with `ref`, scrolls that element into view through accessibility without bringing the app forward (`method: ax-scroll`). Only some apps offer it, Safari's page content among them; TextEdit and Finder do not, and answer with an error that says to use `x`, `y` and `deltaY`. The diff lists what came on screen, with its new coordinates. |
 | `handsfree_set_value_and_traverse` | Writes `value` straight into the AX element named by `ref` or under `x`/`y` (`kAXValueAttribute`), bypassing the input event tap. For fields where typing fails. |
@@ -139,7 +149,7 @@ Every tool returns a compact summary with the path to a text dump of the accessi
 | `handsfree_refresh_traversal` | Only traverses the tree of the app identified by `pid`, with no action. |
 | `handsfree_find` | Searches the app's elements by `text` (part of it, any case), `role` (from its start) or both, and answers the matching dump lines inline, `#id` included: for clients that cannot read the dump file. `onlyVisible` (default `true`), `limit` (default 30, max 200). Writes no file and takes no screenshot. |
 
-All tools except `handsfree_open_application_and_traverse`, `handsfree_list_apps` and `handsfree_clipboard` take the target `pid`. Calls that touch an app run one at a time, even when the client sends them together: a call with `waitFor` holds the next one until it ends.
+All tools except `handsfree_open_application_and_traverse`, `handsfree_list_apps` and `handsfree_clipboard` take the target `pid`. Calls run one at a time (all but `handsfree_list_apps`), even when the client sends them together: a call with `waitFor` holds the next one until it ends.
 
 For element-based clicks, `requireUniqueMatch: true` rejects multiple matches, including matches outside the visible area. The error lists candidates in ranking order with their roles and coordinates. Choose one from that list and retry with coordinates, for example `{"pid": 123, "x": 100, "y": 200, "width": 80, "height": 30}`. This option cannot be used with coordinate clicks. When omitted, the existing ranking chooses the first match.
 
@@ -155,7 +165,7 @@ If the action completed but saving the tree fails, the response has `isError: tr
 - `waitForGone` (string): the opposite: wait until no element contains this text (a spinner, "Loading…"). Not together with `waitFor`. Same timeout and error on timeout.
 - `waitTimeout` (number): seconds to wait for `waitFor` or `waitForGone` (default 5, max 15).
 
-Responses are saved under `$TMPDIR/handsfree-mac/` (mode `0700`, files older than one day are pruned at startup). Each line is one element: `[AXButton (button)] "Open" x:680 y:520 w:80 h:30 visible #e42`. State tokens follow `visible`, only when not default: disabled, focused, selected, checked, unchecked, mixed, expanded, value:N. A state change shows in a diff as `~ [AXCheckBox] "Wi-Fi" | state: 'unchecked' -> 'checked'`.
+Responses are saved under `$TMPDIR/handsfree-mac/` (mode `0700`, files older than one day are pruned at startup and hourly). Each line is one element: `[AXButton (button)] "Open" x:680 y:520 w:80 h:30 visible #e42`. State tokens follow `visible`, only when not default: disabled, focused, selected, checked, unchecked, mixed, expanded, value:N. A state change shows in a diff as `~ [AXCheckBox] "Wi-Fi" | state: 'unchecked' -> 'checked'`.
 
 Each line ends with the element's id, `#e42`: pass it as `ref` to click, press_ax, set_value and set_selected instead of coordinates. It names the element itself, wherever it has moved. A ref lasts while the element keeps appearing in the app's reads; a stale one is an error that asks for a new read. With `ref` or `element`, a click goes through the accessibility API when the element takes AXPress, without taking the user's focus or moving the pointer; the summary's `method:` line says `ax-press` or `synthetic-click`, and `synthetic: true` forces a mouse click. press_ax, set_value and set_selected never activate the app. When more than 10 elements only moved, a diff gives their count instead of listing them.
 

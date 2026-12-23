@@ -1,7 +1,20 @@
 import AppKit
+import MCP
 
 /// Typing costs about 30 ms per character; above this length the text goes through the clipboard instead.
 let pasteThreshold = 200
+
+/// The longest text typed into the app in front: about 18 s, which leaves the input guard's 30 s
+/// room for activating the app and reading its tree.
+let maxTypedCharacters = 600
+
+/// Refuses, before anything is done, a text that `paste: false` would type for longer than the guard lasts.
+func checkTypingLength(_ text: String, paste: Bool?) throws {
+    guard !shouldPaste(text: text, requested: paste), text.count > maxTypedCharacters else { return }
+    throw MCPError.invalidParams(
+        "Typing \(text.count) characters would run past the input limit (max \(maxTypedCharacters) with paste: false). Omit paste, or split the text."
+    )
+}
 
 func shouldPaste(text: String, requested: Bool?) -> Bool {
     requested ?? (text.count > pasteThreshold)
@@ -54,6 +67,24 @@ func restorePasteboard(_ restore: PasteRestore, to pasteboard: NSPasteboard = .g
         return item
     }
     if !items.isEmpty { pasteboard.writeObjects(items) }
+}
+
+/// Puts the user's content back now, for a server about to close: the restore it scheduled would never run.
+@MainActor
+func restorePendingPaste(_ pasteboard: NSPasteboard = .general) {
+    if let pending = pendingPastes.removeValue(forKey: pasteboard.name) { restorePasteboard(pending, to: pasteboard) }
+}
+
+/// For a server whose client left: lets the call still running end (it may be about to press Command+V, and would
+/// paste what the user had copied) and the app read the paste, then gives the user's clipboard back.
+@MainActor
+func finishPendingPaste(
+    queue: InputQueue = .shared, pasteboard: NSPasteboard = .general, delay: Double = pasteRestoreDelay
+) async {
+    await queue.acquire()  // never released: the server is closing
+    guard hasPendingPaste(pasteboard) else { return }
+    try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+    restorePendingPaste(pasteboard)
 }
 
 /// The input action that enters `text`: typing, or Command+V after putting the text on the pasteboard.

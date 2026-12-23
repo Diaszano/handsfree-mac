@@ -100,6 +100,17 @@ struct TraversalTests {
         #expect(attributes.state == ["disabled", "focused", "checked", "expanded"])
     }
 
+    // Such a number would end the server when the dump line is written
+    @Test func test_elementAttributes_dropsUnusableGeometry() {
+        var point = CGPoint(x: CGFloat.infinity, y: 0)
+        var size = CGSize(width: CGFloat.greatestFiniteMagnitude, height: 40)
+        var values = [AnyObject](repeating: NSNull(), count: 13)
+        values[7] = AXValueCreate(.cgPoint, &point)!
+        values[8] = AXValueCreate(.cgSize, &size)!
+        let attributes = ElementAttributes(values: values)
+        #expect(attributes.position == nil && attributes.size == nil)
+    }
+
     @Test func test_elementAttributes_wrongCountReadsNothing() {
         #expect(ElementAttributes(values: ["AXButton" as NSString]).role == "AXUnknown")
     }

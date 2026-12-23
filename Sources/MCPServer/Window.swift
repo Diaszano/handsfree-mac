@@ -138,28 +138,22 @@ func closeNote(_ press: PressOutcome, title: String) throws -> String? {
     return note
 }
 
-private func windowAttribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
-    var value: CFTypeRef?
-    return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
-}
-
 /// The window a request targets, with its title as the app writes it.
 @MainActor
 private func targetWindow(_ request: WindowRequest) throws -> (AXUIElement, String) {
     func titled(_ window: AXUIElement) -> (AXUIElement, String) {
-        (window, windowAttribute(window, kAXTitleAttribute) as? String ?? "")
+        (window, axAttribute(window, kAXTitleAttribute) as? String ?? "")
     }
     if let ref = request.ref {
         let element = try resolveRef(pid: request.pid, ref: ref)
-        if windowAttribute(element, kAXRoleAttribute) as? String == kAXWindowRole { return titled(element) }
-        guard let owner = windowAttribute(element, kAXWindowAttribute), CFGetTypeID(owner) == AXUIElementGetTypeID()
-        else { throw WindowError.refOutside(ref: ref) }
-        return titled(owner as! AXUIElement)  // swiftlint:disable:this force_cast
+        if axAttribute(element, kAXRoleAttribute) as? String == kAXWindowRole { return titled(element) }
+        guard let owner = axElement(element, kAXWindowAttribute) else { throw WindowError.refOutside(ref: ref) }
+        return titled(owner)
     }
     let app = AXUIElementCreateApplication(request.pid)
     AXUIElementSetMessagingTimeout(app, 5.0)
-    let windows = windowAttribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
-    let main = windowAttribute(app, kAXMainWindowAttribute)
+    let windows = axAttribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+    let main = axAttribute(app, kAXMainWindowAttribute)
     let index = try chooseWindow(
         title: request.title, titles: windows.map { titled($0).1 },
         mainIndex: main.flatMap { main in windows.firstIndex { CFEqual($0, main) } }, pid: request.pid)
@@ -178,16 +172,9 @@ private func set(_ window: AXUIElement, _ attribute: String, _ value: CFTypeRef,
 func runWindowRequest(_ request: WindowRequest, options: ActionOptions) async throws -> (ActionOutcome, WindowOutcome) {
     let (window, title) = try targetWindow(request)  // before any read: a read can renumber nothing, but fail early
     var outcome = ActionOutcome(traversalPid: request.pid)
-    func read() -> (ResponseData?, String?) {
-        do {
-            return (try traverseApp(pid: request.pid, onlyVisibleElements: options.onlyVisibleElements), nil)
-        } catch {
-            return (nil, error.localizedDescription)
-        }
-    }
-    (outcome.traversalBefore, outcome.traversalBeforeError) = read()
+    (outcome.traversalBefore, outcome.traversalBeforeError) = readTree(pid: request.pid, options: options)
     var note: String?
-    var settle = 0.2
+    var pause = 0.2
     switch request.action {
     case .move:
         var point = request.point ?? .zero
@@ -197,20 +184,19 @@ func runWindowRequest(_ request: WindowRequest, options: ActionOptions) async th
         try set(window, kAXSizeAttribute, AXValueCreate(.cgSize, &size)!, title: title, what: "a new size")
     case .minimize:
         try set(window, kAXMinimizedAttribute, kCFBooleanTrue, title: title, what: "being minimized")
-        settle = 0.6  // the Dock animation
+        pause = 0.6  // the Dock animation
     case .restore:
         try set(window, kAXMinimizedAttribute, kCFBooleanFalse, title: title, what: "being restored")
-        settle = 0.6
+        pause = 0.6
     case .close:
-        guard let button = windowAttribute(window, kAXCloseButtonAttribute),
-            CFGetTypeID(button) == AXUIElementGetTypeID()
-        else { throw WindowError.noCloseButton(title: title) }
-        // swiftlint:disable:next force_cast
-        note = try closeNote(axPress(button as! AXUIElement), title: title)
+        guard let button = axElement(window, kAXCloseButtonAttribute) else {
+            throw WindowError.noCloseButton(title: title)
+        }
+        note = try closeNote(axPress(button), title: title)
     case .raise:
-        if windowAttribute(window, kAXMinimizedAttribute) as? Bool == true {
+        if axAttribute(window, kAXMinimizedAttribute) as? Bool == true {
             try set(window, kAXMinimizedAttribute, kCFBooleanFalse, title: title, what: "being restored")
-            settle = 0.6
+            pause = 0.6
         }
         let error = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
         guard error == .success else {
@@ -220,10 +206,9 @@ func runWindowRequest(_ request: WindowRequest, options: ActionOptions) async th
         AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
         await activateApp(pid: request.pid)
     }
-    settle = clampedSeconds(options.delayAfterAction, default: settle, in: 0...10)
-    try? await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
+    await settle(options, default: pause)
     let frame = currentFrame(window)
-    (outcome.traversalAfter, outcome.traversalAfterError) = read()
+    (outcome.traversalAfter, outcome.traversalAfterError) = readTree(pid: request.pid, options: options)
     if request.action == .close {
         let running = NSRunningApplication(processIdentifier: request.pid).map { !$0.isTerminated } ?? false
         let quit = afterClose(readError: outcome.traversalAfterError, appIsRunning: running)

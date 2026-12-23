@@ -7,7 +7,7 @@ let findMaxLimit = 200
 /// The elements of a read that match `text` (part of the text, any case) and `role` (prefix), at most `limit`
 /// as dump lines (the `#id` ends each one), with how many matched in all. Without a text, every element that has
 /// one and the role. At least one of the two is required.
-func findLines(in elements: [EnrichedElementData], text: String?, role: String?, limit: Int) throws -> (
+func findLines(in elements: [ElementData], text: String?, role: String?, limit: Int) throws -> (
     lines: [String], total: Int
 ) {
     let text = text?.isEmpty == false ? text : nil
@@ -26,13 +26,13 @@ func findResponseText(lines: [String], total: Int) -> String {
 }
 
 /// `handsfree_find`: a fresh read of the app, searched here, answered inline. No file, no screenshot, no guard.
-func runFind(arguments: [String: Value]?, pid: pid_t?) async throws -> String {
-    let pid = try requirePid(pid, for: "find")
+func runFind(arguments: [String: Value]?) async throws -> String {
+    let pid = try requirePid(try getPid(from: arguments), for: "find")
     let text = try getOptionalString(from: arguments, key: "text")
     let role = try getOptionalString(from: arguments, key: "role")
     let onlyVisible = try getOptionalBool(from: arguments, key: "onlyVisible") ?? true
     let limit = min(max(try getOptionalInt(from: arguments, key: "limit") ?? findDefaultLimit, 1), findMaxLimit)
-    let elements = try await Task { @MainActor () throws -> [EnrichedElementData] in
+    let elements = try await Task { @MainActor () throws -> [ElementData] in
         let read = try traverseApp(pid: pid)
         var windows = getAllWindowBoundsFromTraversal(read)
         if windows.isEmpty { windows = getAllWindowBoundsFromAPI(pid: pid) }

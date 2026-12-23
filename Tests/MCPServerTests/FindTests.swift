@@ -4,19 +4,19 @@ import Testing
 @testable import handsfree_mac
 
 struct FindTests {
-    private func element(_ role: String, _ text: String?, id: String) -> EnrichedElementData {
-        EnrichedElementData(
+    private func element(_ role: String, _ text: String?, id: String) -> ElementData {
+        ElementData(
             role: role, text: text, x: 10, y: 10, width: 20, height: 20, in_viewport: true, state: [], id: id)
     }
 
-    private let elements: [EnrichedElementData] = [
-        EnrichedElementData(
+    private let elements: [ElementData] = [
+        ElementData(
             role: "AXButton (botão)", text: "Format", x: 1, y: 1, width: 5, height: 5, in_viewport: true, state: [],
             id: "e1"),
-        EnrichedElementData(
+        ElementData(
             role: "AXMenuItem", text: "Format Text", x: 1, y: 1, width: 5, height: 5, in_viewport: true, state: [],
             id: "e2"),
-        EnrichedElementData(
+        ElementData(
             role: "AXButton", text: "Save", x: 1, y: 1, width: 5, height: 5, in_viewport: true, state: [], id: "e3"),
     ]
 
@@ -55,5 +55,14 @@ struct FindTests {
     @Test func test_response_countsAndHints() {
         #expect(findResponseText(lines: ["a", "b"], total: 5) == "found: 2 of 5\na\nb")
         #expect(findResponseText(lines: [], total: 0).contains("onlyVisible: false"))
+    }
+
+    @Test func test_runFind_saysThePidIsOutOfRange() async {
+        do {
+            _ = try await runFind(arguments: ["pid": 5_000_000_000, "text": "x"])
+            Issue.record("expected an error")
+        } catch {
+            #expect("\(error)".contains("out of range"))
+        }
     }
 }
